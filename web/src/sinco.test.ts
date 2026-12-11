@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { crc32 } from 'node:zlib';
 import { appDirHead, crc16, encCipher, makePacket, parsePacket, sector0Keystream, sincoSysex, sincoUnpack, withBootDir } from './sinco';
 
 // made with open-smc-pad's own host/jlimage.py, sinco_proto.py and install_from_stock.py
@@ -46,6 +48,8 @@ class FakeStock {
   K = sector0Keystream();
   breakSector0 = false;
   commands: number[] = [];
+  name = 'SMC-PAD_004';
+  unreadableFrom = -1;
   input = new FakePort('in', 'input', 'SMC-PAD-Private');
   output = Object.assign(new FakePort('out', 'output', 'SMC-PAD-Private'), {
     send: (b: Uint8Array) => this.handle(Uint8Array.from(b)),
@@ -62,8 +66,9 @@ class FakeStock {
     this.commands.push(p.cmd);
     const b = p.body;
     const addr = b[1] | (b[2] << 8) | (b[3] << 16) | (b[4] << 24);
-    if (p.cmd === 0x11) return this.reply(0x11, [...new TextEncoder().encode('SMC-PAD_004'), 0]);
+    if (p.cmd === 0x11) return this.reply(0x11, [...new TextEncoder().encode(this.name), 0]);
     if (p.cmd === 0x23) {
+      if (addr === this.unreadableFrom) return this.reply(0, [1]);
       const n = b[5] | (b[6] << 8);
       let data = this.flash.slice(addr, addr + n);
       if (addr < 0x1000) data = data.map((x, i) => x ^ this.K[addr + i]);     // sector 0 reads deciphered
@@ -87,11 +92,28 @@ function setup() {
   s0.set(v.sector0);
   pad.flash.set(s0, 0);                                      // physical; the stock read path XORs it with K
   const dir = new Uint8Array(0x120).fill(0xff);
-  for (let i = 0; i < 9; i++) dir[i * 32 + 12] = i;          // some attrs
   const cfg = Uint8Array.from({ length: 0x360 }, (_, i) => i & 255);
-  dir.set([0x00, 0x30, 0, 0, 0x60, 0x03, 0, 0], 0x40 + 4);   // cfg_tool at +0x3000, 0x360 bytes
+  const labels = ['app_area_head', 'app.bin', 'cfg_tool.bin', 'VM', 'PRCT', 'BTIF', 'EXIF', 'USRFLASH', 'USRTRIM'];
+  const offsets = [0x01e00120, 0x120, 0x3000, 0x26000, 0, 0x75000, 0x76000, 0x77000, 0x7e000];
+  const sizes = [0x3360, 0x2ee0, cfg.length, 0x4f000, 0x26000, 0x1000, 0x1000, 0x7000, 0x1000];
+  const fields = new DataView(dir.buffer);
+  for (const [i, label] of labels.entries()) {
+    const start = i * 32;
+    dir.set(new TextEncoder().encode(label + '\0'), start + 16);
+    fields.setUint32(start + 4, offsets[i], true);
+    fields.setUint32(start + 8, sizes[i], true);
+    fields.setUint16(start + 14, i === 8 ? 1 : 0, true);
+    if (i === 2) fields.setUint16(start + 2, crc16(cfg), true);
+    fields.setUint16(start, crc16(dir.subarray(start + 2, start + 32)), true);
+  }
   pad.flash.set(dir, 0x1000);
-  pad.flash.set(cfg, 0x1000 + 0x3000);
+  pad.flash.set(cfg, 0x4000);
+
+  const stage = new Uint8Array(0x2100).fill(0xff);
+  const header = new DataView(stage.buffer);
+  const values = [0x49434d53, 1, 0x1000, stage.length - 0x1000, crc32(stage.subarray(0x1000)), 0x1000, 0x26000];
+  values.forEach((value, i) => header.setUint32(i * 4, value, true));
+  header.setUint32(28, crc32(stage.subarray(0, 28)), true);
   const files: InstallFiles = {
     manifest: {
       installDir: 0x41000, stage: 0x43000, stageEnd: 0x4d000, dest: 0x1000,
@@ -99,7 +121,7 @@ function setup() {
       cfgTool: Array.from(cfg, (x) => x.toString(16).padStart(2, '0')).join(''),
     },
     installer: Uint8Array.from({ length: 0x1800 }, (_, i) => (i * 7) & 255),
-    stage: Uint8Array.from({ length: 0x2100 }, (_, i) => (i * 13) & 255),
+    stage,
   };
   return { pad, files };
 }
@@ -188,7 +210,6 @@ describe('first-install port selection and authorization', () => {
     pad.output.name = 'USB MIDI Port 3';
     expect(stock.canInstall).toBe(false);
     await expect(run(true)).rejects.toThrow(/Run CHECK/);
-    await expect(run()).rejects.toThrow(/Choose a connected MIDI input and output/);
     expect(load).not.toHaveBeenCalled();
     expect(pad.commands).toEqual([]);
     stock.select('input', pad.input.id);
@@ -231,6 +252,8 @@ describe('first-install port selection and authorization', () => {
       const reply = makePacket(0x11, new TextEncoder().encode('SMC-PAD_004'));
       reply[reply.length - 1] ^= 1;
       pad.output.send = () => pad.input.dispatchEvent(Object.assign(new Event('midimessage'), { data: sincoSysex(reply) }));
+      stock.select('input', pad.input.id);
+      stock.select('output', pad.output.id);
       const result = expect(run()).rejects.toThrow(/No valid SINCO reply/);
       await vi.advanceTimersByTimeAsync(1000);
       await result;
@@ -262,5 +285,100 @@ describe('first-install port selection and authorization', () => {
     await expect(run(true)).rejects.toThrow(/ports changed or disconnected/);
     expect(stock.canInstall).toBe(false);
     expect(pad.commands).not.toContain(0x21);
+  });
+});
+
+describe('SMC-PAD_005 read-only diagnostics', () => {
+  it('finds the unique SINCO pair among generic Android ports and keeps INSTALL locked', async () => {
+    const { pad, access, stock, run } = stockSession();
+    pad.name = 'SMC-PAD_005';
+    pad.input.name = pad.output.name = 'USB MIDI';
+    const extra = new FakePort('unrelated-input', 'input', 'USB MIDI');
+    access.inputs.set(extra.id, extra);
+    const sent: number[] = [];
+    access.outputs.set('unrelated-output', Object.assign(new FakePort('unrelated-output', 'output', 'USB MIDI'), {
+      send: (bytes: Uint8Array) => sent.push(parsePacket(sincoUnpack(bytes))!.cmd),
+    }));
+    expect(stock.input).toBeUndefined();
+    await expect(run()).rejects.toThrow(/version is unverified/);
+    expect(stock.input).toBe(pad.input);
+    expect(stock.output).toBe(pad.output);
+    expect(sent).toEqual([0x11]);
+    expect(pad.commands.every((cmd) => cmd === 0x11)).toBe(true);
+    await expect(run(true)).rejects.toThrow(/Run CHECK/);
+  });
+
+  it('leaves automatic selection unresolved when two different outputs answer SINCO', async () => {
+    const { pad, access, stock, run } = stockSession();
+    const another = new FakeStock();
+    access.inputs.set('other-in', another.input);
+    access.outputs.set('other-out', another.output);
+    await expect(run()).rejects.toThrow(/Several MIDI pairs/);
+    expect(stock.canInstall).toBe(false);
+    expect(pad.commands).toEqual([0x11]);
+    expect(another.commands).toEqual([0x11]);
+  });
+
+  it('exports full SINCO flash, SHA-256, sector 0, VM differences and cfg_tool without write commands', async () => {
+    const { pad, stock, load } = stockSession();
+    pad.name = 'SMC-PAD_005';
+    stock.select('input', pad.input.id);
+    stock.select('output', pad.output.id);
+    const vm = 0x1000 + 3 * 32;
+    pad.flash[vm + 13] ^= 1;
+    const manifest = (await load()).manifest;
+    const report = await stock.exportDiagnostics(async () => manifest, () => undefined, () => undefined);
+    expect(report.firmware).toBe('SMC-PAD_005');
+    expect(report.flash.complete).toBe(true);
+    expect(report.flash.ranges).toHaveLength(1);
+    const backup = report.flash.ranges[0];
+    const bytes = Buffer.from(backup.base64, 'base64');
+    expect(bytes.length).toBe(0x80000);
+    expect(backup.sha256).toBe(createHash('sha256').update(bytes).digest('hex'));
+    expect(bytes[0]).toBe(pad.flash[0] ^ pad.K[0]);
+    expect(report.sector0.directoryAddress).toBe(0x1000);
+    expect(Buffer.from(report.sector0.candidate!.base64, 'base64')).toEqual(Buffer.from(pad.flash.slice(0, 0x1000)));
+    const directory = report.directories[0];
+    expect(directory.partitions).toHaveLength(9);
+    expect(directory.differences?.find((entry) => entry.index === 3)?.compatibilityOffsets).toEqual([13]);
+    expect(directory.cfgTool).toMatchObject({ address: 0x4000, length: 0x360, dataCrcValid: true, matchesInstaller: true });
+    expect(report.installerReference?.installer).toEqual({ address: 0x41000, end: 0x43000, allFF: true });
+    expect(new Set(pad.commands)).toEqual(new Set([0x11, 0x23]));
+    expect(stock.canInstall).toBe(false);
+  });
+
+  it('records unreadable ranges without filling gaps with invented data', async () => {
+    const { pad, stock } = stockSession();
+    pad.unreadableFrom = 0x77000;
+    stock.select('input', pad.input.id);
+    stock.select('output', pad.output.id);
+    const report = await stock.exportDiagnostics(async () => undefined, () => undefined, () => undefined);
+    expect(report.flash.complete).toBe(false);
+    expect(report.flash.gaps).toMatchObject([{ address: 0x77000, end: 0x78000 }]);
+    expect(report.flash.ranges).toMatchObject([
+      { address: 0, end: 0x77000, length: 0x77000 },
+      { address: 0x78000, end: 0x80000, length: 0x8000 },
+    ]);
+  });
+
+  it('refuses a cfg_tool range outside the stock app area and caps individual flash reads', async () => {
+    const { pad, files } = setup();
+    const link = pad.link();
+    new DataView(pad.flash.buffer).setUint32(0x1000 + 2 * 32 + 4, 0xfffffff0, true);
+    await expect(installFromStock(link, files, false, () => undefined, () => undefined)).rejects.toThrow(/stock flash ranges/);
+    await expect(link.read(0x7ff80, 256)).rejects.toThrow(/outside the 512 KiB flash/);
+    expect(new Set(pad.commands)).toEqual(new Set([0x11, 0x23]));
+  });
+
+  it('rejects invalid stock VM bounds and malformed staging data before any erase or write', async () => {
+    const { pad, files } = setup();
+    const link = pad.link();
+    files.stage[0x1000] ^= 1;
+    await expect(installFromStock(link, files, false, () => undefined, () => undefined)).rejects.toThrow(/staging header/);
+    files.stage[0x1000] ^= 1;
+    pad.flash[0x1000 + 3 * 32 + 5] ^= 1;
+    await expect(installFromStock(link, files, false, () => undefined, () => undefined)).rejects.toThrow(/directory entry 3 differs/);
+    expect(pad.commands).not.toContain(0x21);
+    expect(pad.commands).not.toContain(0x22);
   });
 });
