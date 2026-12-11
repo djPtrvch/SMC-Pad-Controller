@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { diagnoseRcsp, transferUfw } from './rcsp-ota'
+import { diagnoseRcsp, restoreStockFromLoader, transferUfw } from './rcsp-ota'
 
 const mocks = vi.hoisted(() => ({
   disconnected: () => {},
@@ -7,7 +7,13 @@ const mocks = vi.hoisted(() => ({
   outOfBounds: false,
   resumed: [] as string[],
   starts: 0,
+  recovery: false,
+  authOk: true,
+  emitSdkLog: (_message: string) => {},
+  factoryImage: vi.fn(async () => Uint8Array.of(10, 20, 30, 40)),
 }))
+
+vi.mock('./stock-image', () => ({ readStock005: mocks.factoryImage }))
 
 vi.mock('./rcsp-gatt', () => ({
   connectRcsp: async (device: BluetoothDevice, _receive: unknown, disconnected: () => void) => {
@@ -20,16 +26,22 @@ vi.mock('./rcsp-gatt', () => ({
 vi.mock('./vendor/jieli/jl_ota_2.2.0_ota.esm.js', () => ({
   BluetoothDevice: class { constructor(public deviceId: string) {} },
   OtaConfig: class {},
-  OtaLog: { setLogOption() {} },
+  OtaLog: {
+    setLogOption(option: { output(level: string, module: string, tag: string, message: string): void }) {
+      mocks.emitSdkLog = message => option.output('i', '', '', message)
+    },
+  },
   OTAWrapper: class {
     isRCSPInit() { return Promise.resolve(true) }
     getDeviceInfo(peer: { deviceId: string }) {
       return {
         mandatoryUpgradeFlag: peer.deviceId === 'same-device' ? 0 : 1,
+        isNeedBootLoader: false,
+        isSupportDoubleBackup: false,
         edrAddr: peer.deviceId === 'another-device' ? '01:02:03:04:05:07' : '01:02:03:04:05:06',
       }
     }
-    onConnectStateSuccess() {}
+    onConnectStateSuccess() { mocks.emitSdkLog(mocks.authOk ? ' 认证成功' : ' 认证失败') }
     onConnectStateDisconnect() {}
     release() {}
     startOTA(_device: unknown, _config: unknown, cb: {
@@ -45,6 +57,10 @@ vi.mock('./vendor/jieli/jl_ota_2.2.0_ota.esm.js', () => ({
         return
       }
       expect(cb.onReadData(0, 2)).toEqual(Uint8Array.of(10, 20))
+      if (mocks.recovery) {
+        cb.onStopOTA()
+        return
+      }
       mocks.disconnected()
       cb.onNeedReconnect({}, { onResult(id) {
         mocks.resumed.push(id)
@@ -62,6 +78,9 @@ afterEach(() => {
   mocks.connections.length = 0
   mocks.resumed.length = 0
   mocks.starts = 0
+  mocks.recovery = false
+  mocks.authOk = true
+  mocks.factoryImage.mockClear()
 })
 
 function startWithChooser() {
@@ -125,4 +144,32 @@ it('stops after initialization in read-only mode', async () => {
   await diagnoseRcsp(controller, log)
   expect(log).toHaveBeenCalledWith(expect.stringContaining('Read-only check complete'))
   expect(log).not.toHaveBeenCalledWith(expect.stringContaining('SDK started OTA'))
+})
+
+const factoryLoader = { id: 'loader-device', name: 'SMC Pad' } as BluetoothDevice
+
+it('checks factory loader status and authentication without starting OTA', async () => {
+  const report = await diagnoseRcsp(factoryLoader, vi.fn(), true)
+  expect(report?.info?.mandatoryUpgradeFlag).toBe(1)
+  expect(report?.authenticated).toBe(true)
+  expect(mocks.starts).toBe(0)
+})
+
+it('starts direct recovery with the verified factory file and no stage-one handoff', async () => {
+  mocks.recovery = true
+  const stock = new Blob()
+  await restoreStockFromLoader(factoryLoader, stock, vi.fn(), vi.fn())
+  expect(mocks.factoryImage).toHaveBeenCalledWith(stock)
+  expect(mocks.starts).toBe(1)
+  expect(mocks.connections).toEqual([factoryLoader])
+  expect(mocks.resumed).toEqual([])
+})
+
+it('requires live authentication and mandatory loader status before starting stock recovery', async () => {
+  mocks.authOk = false
+  await expect(restoreStockFromLoader(factoryLoader, new Blob(), vi.fn(), vi.fn())).rejects.toThrow('authenticated')
+  mocks.authOk = true
+  await expect(restoreStockFromLoader({ ...controller, name: 'SMC Pad' }, new Blob(), vi.fn(), vi.fn()))
+    .rejects.toThrow('mandatory loader')
+  expect(mocks.starts).toBe(0)
 })

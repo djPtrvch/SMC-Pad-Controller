@@ -9,6 +9,7 @@ export async function connectRcsp(
   receive: (packet: Uint8Array) => void,
   disconnected: () => void,
   log: OtaLog = () => {},
+  inspectServices = false,
 ) {
   if (!device.gatt) throw new Error('Bluetooth GATT is unavailable')
   const connected = device.gatt.connected
@@ -33,6 +34,10 @@ export async function connectRcsp(
   }
   device.addEventListener('gattserverdisconnected', close)
   try {
+    if (inspectServices) {
+      const services = await server.getPrimaryServices()
+      log(`GATT primary services visible to Chrome: ${services.map(service => service.uuid).join(', ') || 'none'}`)
+    }
     const service = await server.getPrimaryService(0xae00)
     log('GATT service AE00 found')
     const tx = await service.getCharacteristic(0xae01)

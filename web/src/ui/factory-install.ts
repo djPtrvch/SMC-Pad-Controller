@@ -2,7 +2,7 @@ import { BLE_SERVICE, bluetoothSupported } from '../device'
 import { factoryVersion } from '../factory-device'
 import { assembleFactoryImage } from '../factory-image'
 import { t } from '../i18n'
-import { diagnoseRcsp, transferUfw } from '../rcsp-ota'
+import { diagnoseRcsp, isStockRecoveryLoader, isStockRecoveryName, restoreStockFromLoader, transferUfw } from '../rcsp-ota'
 import { changed } from '../state'
 import { readStock005 } from '../stock-image'
 import { h } from './dom'
@@ -10,6 +10,8 @@ import { h } from './dom'
 let device: BluetoothDevice | undefined
 let version = ''
 let stock: Uint8Array | undefined
+let stockFile: File | undefined
+let recoveryDevice: BluetoothDevice | undefined
 let target: { version: string; image: Uint8Array } | undefined
 let busy = false
 let status = ''
@@ -73,6 +75,47 @@ async function diagnose(selected: BluetoothDevice) {
   }
 }
 
+async function checkRecovery() {
+  beginTrace('Read-only factory loader check')
+  recoveryDevice = undefined
+  try {
+    const selected = await navigator.bluetooth.requestDevice({
+      filters: [{ name: 'SMC Pad' }, { name: 'SMC-PAD' }, { name: 'SMC PAD' }],
+      optionalServices: [0xae00, 0xae40, 0x180a, 0x180f, BLE_SERVICE, '03b80e5a-ede8-4b33-a751-6ce34ec4c700'],
+    })
+    device?.gatt?.disconnect()
+    device = undefined
+    version = ''
+    const report = await diagnoseRcsp(selected, log, true)
+    if (!isStockRecoveryName(selected.name) || !report?.authenticated || !isStockRecoveryLoader(report.info))
+      throw new Error(t('The controller did not confirm factory recovery mode'))
+    recoveryDevice = selected
+    status = t('Factory loader verified. Select the original 005 file to restore.')
+  } catch (error) {
+    log(`STOP: ${error instanceof Error ? error.message : String(error)}`)
+    throw error
+  }
+}
+
+async function recover(selected: BluetoothDevice, file: File) {
+  beginTrace('Restore original SMC-PAD_005 via mandatory loader')
+  recoveryDevice = undefined
+  try {
+    status = t('Checking factory loader before recovery')
+    percent = 0
+    await restoreStockFromLoader(selected, file, value => {
+      status = t('Transferring firmware')
+      percent = Math.max(percent ?? 0, Math.min(99, Math.floor(value)))
+      changed()
+    }, log)
+    await verifyRestart(selected, 'SMC-PAD_005')
+    device = selected
+  } catch (error) {
+    log(`STOP: ${error instanceof Error ? error.message : String(error)}`)
+    throw error
+  }
+}
+
 async function copyTrace() {
   try {
     await navigator.clipboard.writeText(traceText())
@@ -106,6 +149,7 @@ async function connect() {
     filters: [{ name: 'SMC-PAD' }, { namePrefix: 'JAMboPAD' }],
     optionalServices: [0xae00, 0xae40, BLE_SERVICE],
   })
+  recoveryDevice = undefined
   if (device && device !== selected) device.gatt?.disconnect()
   device = undefined
   version = ''
@@ -121,8 +165,11 @@ async function connect() {
 
 async function load(file: File) {
   stock = undefined
+  stockFile = undefined
   target = undefined
   stock = await readStock005(file)
+  stockFile = file
+  if (recoveryDevice) return
   const manifest = await fetch('factory005/manifest.json', { cache: 'no-cache' })
   if (!manifest.ok || !manifest.headers.get('content-type')?.includes('json')) {
     status = t('This build has no JAMboPAD factory OTA image')
@@ -144,7 +191,6 @@ async function load(file: File) {
 
 async function flash(selected: BluetoothDevice, image: Uint8Array, expected: string) {
   beginTrace(`Bluetooth OTA · current firmware ${version} · target ${expected}`)
-  const factory = expected !== 'SMC-PAD_005'
   // Recheck the live device. Page state may be stale after a power cycle.
   try {
     log('Reading controller firmware version before OTA')
@@ -168,24 +214,7 @@ async function flash(selected: BluetoothDevice, image: Uint8Array, expected: str
       showAllLoaders = false
       changed()
     })
-    log('Reading firmware version after restart')
-    status = t('Verifying firmware after restart')
-    changed()
-    for (let attempt = 0; attempt < 8; attempt++) {
-      await new Promise(resolve => setTimeout(resolve, 750))
-      try {
-        if (await factoryVersion(selected, factory) === expected) {
-          log(`Controller confirmed ${expected} after restart`)
-          version = expected
-          status = t('Controller confirmed the installed firmware')
-          percent = 100
-          return
-        }
-      } catch {
-        // The controller can be offline while rebooting.
-      }
-    }
-    throw new Error(t('Firmware version after restart could not be verified'))
+    await verifyRestart(selected, expected)
   } catch (error) {
     log(`STOP: ${error instanceof Error ? error.message : String(error)}`)
     if (selected.gatt?.connected) selected.gatt.disconnect()
@@ -193,6 +222,27 @@ async function flash(selected: BluetoothDevice, image: Uint8Array, expected: str
     version = ''
     throw error
   }
+}
+
+async function verifyRestart(selected: BluetoothDevice, expected: string) {
+  log('Reading firmware version after restart')
+  status = t('Verifying firmware after restart')
+  changed()
+  for (let attempt = 0; attempt < 8; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 750))
+    try {
+      if (await factoryVersion(selected, expected !== 'SMC-PAD_005') === expected) {
+        log(`Controller confirmed ${expected} after restart`)
+        version = expected
+        status = t('Controller confirmed the installed firmware')
+        percent = 100
+        return
+      }
+    } catch {
+      // The controller can be offline while rebooting.
+    }
+  }
+  throw new Error(t('Firmware version after restart could not be verified'))
 }
 
 export function factoryInstallSection() {
@@ -220,6 +270,15 @@ export function factoryInstallSection() {
       version ? h('span', {}, version === 'JAMboPAD_000' ? 'JAMboPAD (safe mode)' : version) : null,
       device && target ? action(version === 'SMC-PAD_005' ? 'Install JAMboPAD' : 'Update JAMboPAD', target.image, target.version) : null,
       device && stock && version !== 'SMC-PAD_005' ? action('Restore Stock', stock, 'SMC-PAD_005') : null,
+    ),
+    h('div', { class: 'row' },
+      h('button', { disabled: busy || !bluetoothSupported(), onclick: () => void perform(checkRecovery) }, 'CHECK FACTORY LOADER (READ ONLY)'),
+      recoveryDevice ? h('button', { class: 'primary', disabled: busy || !stockFile, onclick: () => {
+        const selected = recoveryDevice
+        const file = stockFile
+        if (selected && file && confirm(t('Restore SMC-PAD_005? This reinstalls the factory presets.')))
+          void perform(() => recover(selected, file))
+      } }, 'RESTORE FACTORY FIRMWARE') : null,
     ),
     selectLoader ? h('button', { class: 'primary', disabled: selectingLoader, onclick: () => void chooseLoader() },
       showAllLoaders ? 'CHOOSE LOADER FROM ALL BLUETOOTH DEVICES' : 'CONTINUE INSTALLATION') : null,

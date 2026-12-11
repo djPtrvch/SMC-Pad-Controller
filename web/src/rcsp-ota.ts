@@ -1,5 +1,6 @@
 import { connectRcsp } from './rcsp-gatt'
 import { loaderAdvertisement, sameController, type LoaderIdentity } from './rcsp-loader'
+import { readStock005 } from './stock-image'
 import { isDiagnosticPacket, rcspTrace, type OtaLog } from './rcsp-trace'
 import { BluetoothDevice as Peer, OTAWrapper, OtaConfig, OtaLog as sdkLog } from './vendor/jieli/jl_ota_2.2.0_ota.esm.js'
 
@@ -9,26 +10,46 @@ import { BluetoothDevice as Peer, OTAWrapper, OtaConfig, OtaLog as sdkLog } from
 type Progress = (percent: number, reconnecting?: boolean) => void
 
 type ChooseLoader = (select: ((unfiltered?: boolean) => Promise<void>) | null) => void
-type Transfer = { image: Uint8Array; progress: Progress; chooseLoader: ChooseLoader }
+type RecoveryMode = { mandatoryUpgradeFlag: number; isNeedBootLoader: boolean; isSupportDoubleBackup: boolean }
+type Transfer = { image: Uint8Array; progress: Progress; chooseLoader: ChooseLoader; recovery?: true }
+
+export function isStockRecoveryLoader(mode?: RecoveryMode) {
+  // SDK Rt() takes the direct E3 path only after checking these two flags.
+  return mode?.mandatoryUpgradeFlag === 1 && mode.isNeedBootLoader === false && mode.isSupportDoubleBackup === false
+}
+
+export function isStockRecoveryName(name?: string) {
+  return /^SMC[ -]PAD$/i.test(name ?? '')
+}
+
+export async function restoreStockFromLoader(device: BluetoothDevice, file: Blob, progress: Progress, log: OtaLog) {
+  if (!isStockRecoveryName(device.name)) throw new Error('Select the SMC Pad factory loader')
+  const image = await readStock005(file)
+  await runRcsp(device, { image, progress, chooseLoader: () => {}, recovery: true }, log)
+}
 
 export async function transferUfw(device: BluetoothDevice, image: Uint8Array, progress: Progress, log: OtaLog, chooseLoader: ChooseLoader) {
   await runRcsp(device, { image, progress, chooseLoader }, log)
 }
 
-export function diagnoseRcsp(device: BluetoothDevice, log: OtaLog) {
-  return runRcsp(device, undefined, log)
+export function diagnoseRcsp(device: BluetoothDevice, log: OtaLog, inspectServices = false) {
+  return runRcsp(device, undefined, log, inspectServices)
 }
 
-async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, log: OtaLog) {
+async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, log: OtaLog, inspectServices = false) {
   const trace = rcspTrace(log)
+  let authenticated = false
   // Log the actual SDK authentication result, not challenge bytes or device identifiers.
   sdkLog?.setLogOption({ output: (_level, _module, _tag, message) => {
-    if (message.trim() === '认证成功') log('SDK authentication succeeded')
+    if (message.trim() === '认证成功') {
+      authenticated = true
+      log('SDK authentication succeeded')
+    }
     if (message.trim() === '认证失败') log('SDK authentication failed; SDK continues with target information')
     if (message.startsWith('升级异常闪退')) log('SDK caught an exception inside startOTA')
   } })
   let peer = new Peer(device.id)
-  let validatingLoader = false
+  let validatingLoader = transfer?.recovery === true
   const bytes = transfer?.image.slice()
   let channel: Awaited<ReturnType<typeof connectRcsp>> | undefined
   let active = true
@@ -57,6 +78,7 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
   async function attach(selected = device) {
     const candidate = new Peer(selected.id)
     peer = candidate
+    authenticated = false
     trace.reset()
     trace.stage('GATT connection and service discovery')
     const next = await connectRcsp(selected, packet => {
@@ -66,7 +88,7 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
       channel = undefined
       log('GATT connection closed')
       if (active) sdk.onConnectStateDisconnect(candidate)
-    }, log)
+    }, log, inspectServices)
     if (!active) { next.close(); throw new Error('Transfer ended') }
     channel = next
     trace.stage('SDK authentication and target information')
@@ -75,7 +97,7 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
     while (active && channel && Date.now() < deadline) {
       if (await sdk.isRCSPInit(candidate)) {
         const info = sdk.getDeviceInfo?.(candidate)
-        log(`RCSP initialized${info ? ` · bootloader needed=${info.isNeedBootLoader} · mandatory upgrade=${info.mandatoryUpgradeFlag} · send MTU=${info.sendMtu} · receive MTU=${info.receiveMtu}` : ''}`)
+        log(`RCSP initialized${info ? ` · bootloader needed=${info.isNeedBootLoader} · mandatory upgrade=${info.mandatoryUpgradeFlag} · dual bank=${info.isSupportDoubleBackup} · send MTU=${info.sendMtu} · receive MTU=${info.receiveMtu}` : ''}`)
         return info
       }
       await pause()
@@ -86,7 +108,14 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
     const initialInfo = await attach()
     if (!transfer || !bytes) {
       log('Read-only check complete. Update mode and firmware transfer were not requested.')
-      return
+      return { info: initialInfo, authenticated }
+    }
+    if (transfer.recovery) {
+      if (!authenticated || !isStockRecoveryLoader(initialInfo)) {
+        throw new Error('Stock recovery requires an authenticated single-bank mandatory loader')
+      }
+      validatingLoader = false
+      log('Confirmed mandatory loader; sending original SMC-PAD_005 UFW directly')
     }
     const { progress } = transfer
     trace.stage('Calling SDK startOTA (BLE, legacy reboot mode)')
@@ -103,6 +132,10 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
         onExecuteDisconnectDevice() { log('SDK requested transport disconnect') },
         onRCSPInit(_, ok) { log(`SDK RCSP init callback: ${ok}`) },
         onNeedReconnect: (info, callback) => {
+          if (transfer.recovery) {
+            reject(new Error('Unexpected loader transition during direct recovery'))
+            return
+          }
           const identity: LoaderIdentity = {
             ...info,
             deviceBleMac: info.deviceBleMac ?? initialInfo?.bleAddr,
@@ -175,7 +208,7 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
     })
   }
   try {
-    await Promise.race([failed, run()])
+    return await Promise.race([failed, run()])
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     throw new Error(`${message} [${trace.phase()}]`, { cause: error })
