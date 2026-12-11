@@ -20,6 +20,12 @@ export function setLang(l: Lang) {
 }
 
 const RU: Record<string, string> = {
+  'CHECK BLUETOOTH OTA (READ ONLY)': 'ПРОВЕРИТЬ BLUETOOTH OTA БЕЗ ЗАПИСИ',
+  'COPY BLUETOOTH OTA LOG': 'КОПИРОВАТЬ ЖУРНАЛ BLUETOOTH OTA',
+  'Bluetooth OTA log': 'Журнал Bluetooth OTA',
+  'Bluetooth OTA diagnostic complete': 'Проверка Bluetooth OTA завершена',
+  'Bluetooth OTA log copied': 'Журнал Bluetooth OTA скопирован',
+  'Copy unavailable. Select the Bluetooth OTA log manually.': 'Не удалось скопировать журнал. Выделите текст журнала вручную.',
   'FACTORY 005 FIRMWARE': 'ПРОШИВКА ДЛЯ ЗАВОДСКОГО ЗАГРУЗЧИКА 005',
   'Turn on Bluetooth on one charged SMC-PAD and unplug USB. Select your official SMC-PAD_005.fwsc recovery file.': 'Включите Bluetooth на одном заряженном SMC-PAD и отсоедините USB. Выберите официальный файл восстановления SMC-PAD_005.fwsc.',
   'JAMboPAD (safe mode)': 'JAMboPAD (режим восстановления)',

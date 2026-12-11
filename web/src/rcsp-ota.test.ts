@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { transferUfw } from './rcsp-ota'
+import { diagnoseRcsp, transferUfw } from './rcsp-ota'
 
 const mocks = vi.hoisted(() => ({
   disconnected: () => {},
@@ -18,16 +18,19 @@ vi.mock('./rcsp-gatt', () => ({
 vi.mock('./vendor/jieli/jl_ota_2.2.0_ota.esm.js', () => ({
   BluetoothDevice: class { constructor(public deviceId: string) {} },
   OtaConfig: class {},
+  OtaLog: { setLogOption() {} },
   OTAWrapper: class {
     isRCSPInit() { return Promise.resolve(true) }
     onConnectStateSuccess() {}
     onConnectStateDisconnect() {}
     release() {}
     startOTA(_device: unknown, _config: unknown, cb: {
+      onStartOTA(): void
       onReadData(offset: number, size: number): Uint8Array | undefined
       onNeedReconnect(info: unknown, callback: { onResult(id: string): void }): void
       onStopOTA(): void
     }) {
+      cb.onStartOTA()
       if (mocks.outOfBounds) {
         expect(cb.onReadData(2, 4)).toBeUndefined()
         return
@@ -59,4 +62,11 @@ it('fails the transfer if the loader asks for bytes outside the image', async ()
   } finally {
     mocks.outOfBounds = false
   }
+})
+
+it('stops after initialization in read-only mode', async () => {
+  const log = vi.fn()
+  await diagnoseRcsp(controller, log)
+  expect(log).toHaveBeenCalledWith(expect.stringContaining('Read-only check complete'))
+  expect(log).not.toHaveBeenCalledWith(expect.stringContaining('SDK started OTA'))
 })

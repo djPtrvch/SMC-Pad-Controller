@@ -2,7 +2,7 @@ import { BLE_SERVICE, bluetoothSupported } from '../device'
 import { factoryVersion } from '../factory-device'
 import { assembleFactoryImage } from '../factory-image'
 import { t } from '../i18n'
-import { transferUfw } from '../rcsp-ota'
+import { diagnoseRcsp, transferUfw } from '../rcsp-ota'
 import { changed } from '../state'
 import { readStock005 } from '../stock-image'
 import { h } from './dom'
@@ -14,6 +14,54 @@ let target: { version: string; image: Uint8Array } | undefined
 let busy = false
 let status = ''
 let percent: number | undefined
+const trace: string[] = []
+let omitted = 0
+let traceStart = 0
+let logView: HTMLPreElement | undefined
+
+function traceText() {
+  const lines = trace.slice()
+  if (omitted) lines.splice(60, 0, `… ${omitted} intermediate events omitted …`)
+  return lines.join('\n')
+}
+
+function log(event: string) {
+  if (trace.length >= 380) {
+    trace.splice(60, 1)
+    omitted++
+  }
+  trace.push(`+${((performance.now() - traceStart) / 1000).toFixed(3)}s ${event}`)
+  if (logView?.isConnected) logView.textContent = traceText()
+}
+
+function beginTrace(operation: string) {
+  trace.length = 0
+  omitted = 0
+  traceStart = performance.now()
+  log(operation)
+}
+
+async function diagnose(selected: BluetoothDevice) {
+  beginTrace(`Read-only Bluetooth OTA diagnostic · firmware ${version}`)
+  try {
+    await diagnoseRcsp(selected, log)
+    status = t('Bluetooth OTA diagnostic complete')
+  } catch (error) {
+    log(`STOP: ${error instanceof Error ? error.message : String(error)}`)
+    throw error
+  }
+}
+
+async function copyTrace() {
+  try {
+    await navigator.clipboard.writeText(traceText())
+    status = t('Bluetooth OTA log copied')
+  } catch {
+    // The visible preformatted log remains selectable if clipboard access is denied.
+    status = t('Copy unavailable. Select the Bluetooth OTA log manually.')
+  }
+  changed()
+}
 
 async function perform(action: () => Promise<void>) {
   if (busy) return
@@ -69,25 +117,30 @@ async function load(file: File) {
 }
 
 async function flash(selected: BluetoothDevice, image: Uint8Array, expected: string) {
+  beginTrace(`Bluetooth OTA · current firmware ${version} · target ${expected}`)
   const factory = expected !== 'SMC-PAD_005'
   // Recheck the live device. Page state may be stale after a power cycle.
-  if (await factoryVersion(selected, version !== 'SMC-PAD_005') !== version)
-    throw new Error(t('Controller firmware changed. Connect it again.'))
-  status = t('Transferring firmware')
-  percent = 0
-  changed()
   try {
+    log('Reading controller firmware version before OTA')
+    if (await factoryVersion(selected, version !== 'SMC-PAD_005') !== version)
+      throw new Error(t('Controller firmware changed. Connect it again.'))
+    log(`Controller confirmed ${version}`)
+    status = t('Transferring firmware')
+    percent = 0
+    changed()
     await transferUfw(selected, image, (value, reconnecting) => {
       status = t(reconnecting ? 'Reconnecting to factory loader' : 'Transferring firmware')
       percent = Math.max(percent ?? 0, Math.min(99, Math.floor(value)))
       changed()
-    })
+    }, log)
+    log('Reading firmware version after restart')
     status = t('Verifying firmware after restart')
     changed()
     for (let attempt = 0; attempt < 8; attempt++) {
       await new Promise(resolve => setTimeout(resolve, 750))
       try {
         if (await factoryVersion(selected, factory) === expected) {
+          log(`Controller confirmed ${expected} after restart`)
           version = expected
           status = t('Controller confirmed the installed firmware')
           percent = 100
@@ -99,6 +152,7 @@ async function flash(selected: BluetoothDevice, image: Uint8Array, expected: str
     }
     throw new Error(t('Firmware version after restart could not be verified'))
   } catch (error) {
+    log(`STOP: ${error instanceof Error ? error.message : String(error)}`)
     device = undefined
     version = ''
     throw error
@@ -112,6 +166,7 @@ export function factoryInstallSection() {
       if (selected && confirm(`${t(label)} ${next}?`))
         void perform(() => flash(selected, image, next))
     } }, `${t(label)} ${next}`)
+  logView = trace.length ? h('pre', { class: 'log', tabindex: 0, 'aria-label': t('Bluetooth OTA log') }, traceText()) : undefined
   return h('div', { class: 'stock-install' },
     h('h3', {}, 'FACTORY 005 FIRMWARE'),
     h('p', { class: 'hint' }, 'Turn on Bluetooth on one charged SMC-PAD and unplug USB. Select your official SMC-PAD_005.fwsc recovery file.'),
@@ -122,10 +177,16 @@ export function factoryInstallSection() {
     stock ? h('p', {}, 'Factory recovery image verified') : null,
     h('div', { class: 'row' },
       h('button', { disabled: busy || !bluetoothSupported(), onclick: () => void perform(connect) }, 'CONNECT CONTROLLER'),
+      device ? h('button', { disabled: busy, onclick: () => {
+        const selected = device
+        if (selected) void perform(() => diagnose(selected))
+      } }, 'CHECK BLUETOOTH OTA (READ ONLY)') : null,
       version ? h('span', {}, version === 'JAMboPAD_000' ? 'JAMboPAD (safe mode)' : version) : null,
       device && target ? action(version === 'SMC-PAD_005' ? 'Install JAMboPAD' : 'Update JAMboPAD', target.image, target.version) : null,
       device && stock && version !== 'SMC-PAD_005' ? action('Restore Stock', stock, 'SMC-PAD_005') : null,
     ),
+    logView ? h('button', { onclick: () => void copyTrace() }, 'COPY BLUETOOTH OTA LOG') : null,
+    logView,
     percent === undefined ? null : h('progress', { max: 100, value: percent }),
     status ? h('p', { role: 'status' }, percent === undefined ? status : `${status} · ${percent}%`) : null,
   )

@@ -1,12 +1,17 @@
+import type { OtaLog } from './rcsp-trace'
+
 // JieLi RCSP uses AE01 for commands and AE02 for notifications.
 // A connection owns its write queue. Reconnecting creates a fresh session.
 export async function connectRcsp(
   device: BluetoothDevice,
   receive: (packet: Uint8Array) => void,
   disconnected: () => void,
+  log: OtaLog = () => {},
 ) {
   if (!device.gatt) throw new Error('Bluetooth GATT is unavailable')
+  log('GATT connecting')
   const server = await device.gatt.connect()
+  log('GATT connected')
   let open = true
   let rx: BluetoothRemoteGATTCharacteristic | undefined
   function notify() {
@@ -24,13 +29,16 @@ export async function connectRcsp(
   device.addEventListener('gattserverdisconnected', close)
   try {
     const service = await server.getPrimaryService(0xae00)
+    log('GATT service AE00 found')
     const tx = await service.getCharacteristic(0xae01)
     rx = await service.getCharacteristic(0xae02)
     if (!tx.properties.writeWithoutResponse || !rx.properties.notify) {
       throw new Error('Missing RCSP channel properties')
     }
     rx.addEventListener('characteristicvaluechanged', notify)
+    log('GATT AE01 write without response / AE02 notify found')
     await rx.startNotifications()
+    log('GATT AE02 notifications enabled')
     let pending = Promise.resolve()
     return {
       close,
@@ -43,6 +51,7 @@ export async function connectRcsp(
             await tx.writeValueWithoutResponse(bytes.subarray(offset, offset + 20))
           }
         }).catch(error => {
+          log(`GATT AE01 write failed: ${error}`)
           close()
           throw error
         })
