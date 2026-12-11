@@ -38,6 +38,19 @@ jobs:
           tar --extract --file=preview/artifact.tar --directory=previous
           cp -a previous/{firmware,install,factory005} web/public/
           cd web
+          python3 - <<'PY_MD5'
+          import hashlib
+          import json
+          from pathlib import Path
+
+          image = Path("public/factory005/app.bin").read_bytes()
+          path = Path("public/factory005/manifest.json")
+          manifest = json.loads(path.read_text())
+          if hashlib.sha256(image).hexdigest() != manifest["sha256"]:
+              raise ValueError("Published JAMboPAD app checksum mismatch")
+          manifest["md5"] = hashlib.md5(image, usedforsecurity=False).hexdigest()
+          path.write_text(json.dumps(manifest) + "\n")
+          PY_MD5
           npm ci
           npm test
           npm run build
@@ -45,7 +58,7 @@ jobs:
           grep -lF "GATT reusing controller connection for RCSP" dist/assets/*.js
           grep -lF "CONTINUE INSTALLATION" dist/assets/*.js
           cmp ../previous/factory005/app.bin dist/factory005/app.bin
-          cmp ../previous/factory005/manifest.json dist/factory005/manifest.json
+          cmp public/factory005/manifest.json dist/factory005/manifest.json
       - name: Verify the stable files and add the test route
         run: |
           set -euo pipefail
