@@ -5,6 +5,8 @@ name: build
 
 on:
   push:
+    paths-ignore:
+      - .github/workflows/publish-sincoota-preview.yml
   pull_request:
   workflow_dispatch:
 
