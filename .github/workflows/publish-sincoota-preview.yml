@@ -13,6 +13,10 @@ jobs:
   preview:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Download the deployed stable artifact
         uses: actions/download-artifact@v4
         with:
@@ -20,13 +24,25 @@ jobs:
           run-id: 48821839767
           github-token: ${{ github.token }}
           path: stable
-      - name: Download the completed test build
+      - name: Download the original test build for its firmware assets
         uses: actions/download-artifact@v4
         with:
           name: github-pages
           run-id: 48866731942
           github-token: ${{ github.token }}
           path: preview
+      - name: Build only the web configurator with the published firmware
+        run: |
+          set -euo pipefail
+          mkdir -p previous web/public
+          tar --extract --file=preview/artifact.tar --directory=previous
+          cp -a previous/{firmware,install,factory005} web/public/
+          cd web
+          npm ci
+          npm test
+          npm run build
+          cmp ../previous/factory005/app.bin dist/factory005/app.bin
+          cmp ../previous/factory005/manifest.json dist/factory005/manifest.json
       - name: Verify the stable files and add the test route
         run: |
           set -euo pipefail
@@ -39,8 +55,7 @@ jobs:
             curl -fsSL "https://djptrvch.github.io/SMC-Pad-Controller/$route" -o "$RUNNER_TEMP/live"
             cmp "$file" "$RUNNER_TEMP/live"
           done < <(find published -type f -print0)
-          mkdir published/sincoota-005
-          tar --extract --file=preview/artifact.tar --directory=published/sincoota-005
+          cp -a web/dist published/sincoota-005
           test -f published/sincoota-005/index.html
           test -f published/sincoota-005/factory005/manifest.json
           test -z "$(find published -iname '*.fwsc' -print)"
