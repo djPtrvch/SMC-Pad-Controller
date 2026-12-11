@@ -1,0 +1,68 @@
+// The C SDK task invokes the portable engine after its VM and peripherals are ready.
+#include "jp_engine.h"
+#include <stdlib.h>
+
+void operator delete(void *ptr) noexcept { free(ptr); }
+
+extern "C" {
+void jp_send_midi(const uint8_t *, int);
+unsigned smcpad_hw_trs_write(const uint8_t *, unsigned);
+void smcpad_hw_rgb_set(uint8_t, unsigned);
+uint8_t smcpad_hw_rgb_show();
+void smcpad_hw_button_leds(uint16_t);
+extern uint8_t smcpad_led_of_button[];
+int syscfg_read(uint16_t, void *, uint16_t);
+int syscfg_write(uint16_t, void *, uint16_t);
+int ble_smcpad_set_enabled(uint8_t);
+}
+
+namespace {
+class Board final : public jp::Hal {
+    uint16_t lights = 0;
+public:
+    bool dirty = false;
+    void midiOut(const uint8_t *m, int n) override { jp_send_midi(m, n); }
+    void dinOut(const uint8_t *m, int n) override { smcpad_hw_trs_write(m, n); }
+    void padRgb(int p, uint32_t rgb) override { smcpad_hw_rgb_set(p, rgb); }
+    void padShow() override { dirty = !smcpad_hw_rgb_show(); }
+    void buttonLed(int b, bool on) override {
+        const uint16_t mask = 1u << smcpad_led_of_button[b];
+        lights = on ? lights | mask : lights & ~mask;
+        smcpad_hw_button_leds(lights);
+    }
+    int storeRead(int k, void *b, int n) override { return syscfg_read(k, b, n); }
+    int storeWrite(int k, const void *b, int n) override {
+        return syscfg_write(k, const_cast<void *>(b), n);
+    }
+    void setBluetooth(bool on) override { ble_smcpad_set_enabled(on); }
+    // Factory OTA runs inside the active RCSP server. There is no DFU runtime.
+    void enterBootloader() override { setBluetooth(true); }
+};
+Board *board;
+jp::Engine *engine;
+}
+
+inline void *operator new(size_t, void *p) noexcept { return p; }
+extern "C" void jp_start(uint32_t now) {
+    alignas(Board) static uint8_t hw[sizeof(Board)];
+    alignas(jp::Engine) static uint8_t state[sizeof(jp::Engine)];
+    board = new(hw) Board();
+    engine = new(state) jp::Engine(*board);
+    engine->begin(now);
+}
+extern "C" void jp_tick(uint32_t now) {
+    engine->tick(now);
+    if (board->dirty) board->padShow();
+}
+extern "C" void jp_pad(int p, uint16_t raw, uint32_t now) { engine->padSample(p, raw, now); }
+extern "C" void jp_knob(int k, int delta) { engine->knobEvent(k, delta); }
+extern "C" void jp_buttons(uint16_t mask, uint32_t now) {
+    static uint16_t last;
+    for (int b = 0; b < jp::BUTTONS; ++b)
+        if ((mask ^ last) & (1u << b)) engine->buttonEvent(b, mask & (1u << b), now);
+    last = mask;
+}
+extern "C" void jp_input(int port, const uint8_t *data, unsigned len) {
+    for (unsigned i = 0; i < len; ++i)
+        engine->midiIn(data[i], static_cast<jp::Engine::Port>(port));
+}

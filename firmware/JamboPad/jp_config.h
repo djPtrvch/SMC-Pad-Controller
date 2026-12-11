@@ -7,7 +7,12 @@
 
 namespace jp {
 
+// Factory OTA builds have a distinct version from the open-smc-pad DFU build.
+#ifdef JAMBO_FACTORY_005
+static const uint8_t FW_MAJOR = 0, FW_MINOR = 8, FW_PATCH = 0;
+#else
 static const uint8_t FW_MAJOR = 0, FW_MINOR = 7, FW_PATCH = 0;
+#endif
 static const uint8_t FORMAT_VERSION = 3;
 
 static const int PADS = 16, BUTTONS = 10, KNOBS = 8;

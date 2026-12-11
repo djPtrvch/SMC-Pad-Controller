@@ -87,8 +87,43 @@ jobs:
           name: install
           path: dist/install
 
+  factory005:
+    needs: host-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch and verify AC63 build inputs
+        run: |
+          git clone https://github.com/alenauta/uber-smc-pad.git "$RUNNER_TEMP/uber"
+          git -C "$RUNNER_TEMP/uber" checkout a0ab42bcf3b7569331f364d12c21c849cfdc453b
+          cd "$RUNNER_TEMP"
+          curl -fsSL https://codeload.github.com/Jieli-Tech/fw-AC63_BT_SDK/tar.gz/refs/tags/ac63_bt_sdk_release_v2.4.0 -o ac63.tar.gz
+          curl -fsSL https://pkgman.jieliapp.com/s/linux-toolchain -o jieli.tar.xz
+          curl -fsSL https://pkgman.jieliapp.com/s/linux-postbuild -o postbuild.tar.xz
+          sha256sum --check <<'HASHES'
+          8a20bab2e13cdc6ff7f26d2c4ff84278d6ccf626e9eddb742943f2e009a66cea  ac63.tar.gz
+          a1545cddbc451a06bac43eb5cd96d831470c42a97c5c0b1f98879a20fc7647bd  jieli.tar.xz
+          6949d48c4cd82e274d7943d4ca67f214593fdb4f699ef9f51c2ecc78125ab739  postbuild.tar.xz
+          HASHES
+          mkdir ac63 compiler postbuild
+          tar -xf ac63.tar.gz -C ac63 --strip-components=1
+          tar -xf jieli.tar.xz -C compiler --strip-components=1
+          tar -xf postbuild.tar.xz -C postbuild --strip-components=1
+      - name: Build JAMboPAD for the factory 005 bootloader
+        run: |
+          export SMCPAD_SDK="$RUNNER_TEMP/ac63"
+          export SMCPAD_SDK_WORK="$RUNNER_TEMP/ac63-jambopad"
+          python3 "$RUNNER_TEMP/uber/firmware/sdk_overlay/apply.py"
+          python3 tools/build_factory005.py "$SMCPAD_SDK_WORK" "$RUNNER_TEMP/compiler/pi32v2/bin" "$RUNNER_TEMP/postbuild" factory005
+          cp "$RUNNER_TEMP/uber/LICENSE" factory005/uber-license.txt
+          cp "$SMCPAD_SDK/LICENSE" factory005/jieli-sdk-license.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: factory005
+          path: factory005
+
   web:
-    needs: [firmware, install-images]
+    needs: [firmware, install-images, factory005]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -103,6 +138,10 @@ jobs:
         with:
           name: install
           path: web/public/install
+      - uses: actions/download-artifact@v4
+        with:
+          name: factory005
+          path: web/public/factory005
       - name: Test and build
         working-directory: web
         run: |
