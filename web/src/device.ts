@@ -141,7 +141,8 @@ export const usbSupported = () => typeof navigator !== 'undefined' && 'usb' in n
 let access: MIDIAccess | null = null;
 
 export async function midiAccess(): Promise<MIDIAccess> {
-  if (!access) access = await navigator.requestMIDIAccess({ sysex: true });
+  if (access?.sysexEnabled) return access;
+  access = await navigator.requestMIDIAccess({ sysex: true });
   return access;
 }
 
