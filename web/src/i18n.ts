@@ -20,13 +20,33 @@ export function setLang(l: Lang) {
 }
 
 const RU: Record<string, string> = {
+  'FACTORY 005 FIRMWARE': 'ПРОШИВКА ДЛЯ ЗАВОДСКОГО ЗАГРУЗЧИКА 005',
+  'Turn on Bluetooth on one charged SMC-PAD and unplug USB. Select your official SMC-PAD_005.fwsc recovery file.': 'Включите Bluetooth на одном заряженном SMC-PAD и отсоедините USB. Выберите официальный файл восстановления SMC-PAD_005.fwsc.',
+  'JAMboPAD (safe mode)': 'JAMboPAD (режим восстановления)',
+  'Factory recovery file': 'Файл восстановления',
+  'Factory recovery image verified': 'Заводской образ восстановления проверен',
+  'CONNECT CONTROLLER': 'ПОДКЛЮЧИТЬ КОНТРОЛЛЕР',
+  'Install JAMboPAD': 'Установить JAMboPAD',
+  'Update JAMboPAD': 'Обновить JAMboPAD',
+  'Restore Stock': 'Восстановить заводскую прошивку',
+  'Unsupported firmware for factory OTA': 'Эта версия прошивки не поддерживает обновление через заводской загрузчик 005',
+  'This build has no JAMboPAD factory OTA image': 'В этой сборке конфигуратора отсутствует образ JAMboPAD для загрузчика 005',
+  'Invalid JAMboPAD build manifest': 'Некорректный манифест сборки JAMboPAD',
+  'JAMboPAD image checksum mismatch': 'Контрольная сумма образа JAMboPAD не совпала',
+  'Controller firmware changed. Connect it again.': 'Прошивка контроллера изменилась. Подключите его снова.',
+  'Transferring firmware': 'Передача прошивки',
+  'Reconnecting to factory loader': 'Переподключение к заводскому загрузчику',
+  'Verifying firmware after restart': 'Проверка версии после перезапуска',
+  'Controller confirmed the installed firmware': 'Контроллер подтвердил установленную версию',
+  'Firmware version after restart could not be verified': 'Версию прошивки после перезапуска не удалось подтвердить',
+
   // tabs, header
   DEVICE: 'УСТРОЙСТВО', LAYOUT: 'РАСКЛАДКА', VELOCITY: 'ЧУВСТВИТЕЛЬНОСТЬ', PROFILES: 'ПРОФИЛИ',
   SAVE: 'СОХРАНИТЬ', SAVED: 'СОХРАНЕНО', 'not connected': 'не подключено', offline: 'не подключён',
   // device page
   CONNECT: 'ПОДКЛЮЧЕНИЕ', 'FIND PADS': 'НАЙТИ ПЭДЫ', BLUETOOTH: 'BLUETOOTH', 'VIRTUAL PADS': 'ВИРТУАЛЬНЫЕ ПЭДЫ',
-  'FIND PADS: USB cable (both pads at once: a USB-C hub with power). BLUETOOTH: settings without a cable; the firmware is written over USB only.':
-    'НАЙТИ ПЭДЫ — по кабелю USB (оба пэда сразу — через USB-C хаб с питанием). BLUETOOTH — настройка без кабеля; прошивка пишется только по USB.',
+  'FIND PADS: USB cable (both pads at once: a USB-C hub with power). BLUETOOTH: settings without a cable.':
+    'НАЙТИ ПЭДЫ — по кабелю USB (оба пэда сразу — через USB-C хаб с питанием). BLUETOOTH — настройка без кабеля.',
   'No other MIDI devices. Plug a pad in and tap FIND PADS again.': 'Других MIDI-устройств нет. Подключите пэд и снова нажмите НАЙТИ ПЭДЫ.',
   'LEFT UNIT': 'ЛЕВЫЙ БЛОК', 'RIGHT UNIT': 'ПРАВЫЙ БЛОК',
   'Not connected. Its profiles can still be edited and exported (PROFILES).': 'Не подключён. Его профили можно править и экспортировать (ПРОФИЛИ).',

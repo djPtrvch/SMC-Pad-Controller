@@ -7,6 +7,7 @@ import { SimDevice } from '../sim';
 import { Unit, app, attach, changed, detach, run, swapSides } from '../state';
 import { field, h, pickFile, segmented, toggle } from './dom';
 import { installSection } from './install';
+import { factoryInstallSection } from './factory-install';
 
 const ui = {
   ports: [] as string[],
@@ -119,7 +120,7 @@ function unitCard(u: Unit): HTMLElement {
     h('div', { class: 'row' },
       h('button', { onclick: () => detach(u) }, 'DISCONNECT'),
       h('button', {
-        disabled: !usbSupported() || !!u.sim,
+        disabled: !usbSupported() || !!u.sim || hello.fw.startsWith('0.8.'),
         onclick: () => run('update', async () => toBootloader(u, await bundledFirmware())),
       }, 'UPDATE FIRMWARE'),
     ),
@@ -156,7 +157,7 @@ export function devicePage(): HTMLElement {
         }),
       }, 'VIRTUAL PADS'),
     ),
-    h('p', { class: 'hint' }, 'FIND PADS: USB cable (both pads at once: a USB-C hub with power). BLUETOOTH: settings without a cable; the firmware is written over USB only.'),
+    h('p', { class: 'hint' }, 'FIND PADS: USB cable (both pads at once: a USB-C hub with power). BLUETOOTH: settings without a cable.'),
     ui.scanned && !free.length ? h('p', { class: 'hint' }, 'No other MIDI devices. Plug a pad in and tap FIND PADS again.') : null,
     ...free.map((n) => h('button', { class: 'port', onclick: () => run('connect', () => connect(n)) }, n)),
   );
@@ -184,6 +185,7 @@ export function devicePage(): HTMLElement {
           ),
           h('p', { class: 'hint' }, 'A connected pad: UPDATE FIRMWARE in its card. A pad that does not start: hold SHIFT + PLAY while switching it on (bootloader), then WRITE FIRMWARE.'),
           ui.fwInfo ? h('p', {}, ui.fwInfo) : null),
+    factoryInstallSection(),
     installSection(() => run('update', async () => toBootloader(null, await bundledFirmware()))),
   );
 

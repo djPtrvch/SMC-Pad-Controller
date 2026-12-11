@@ -1,0 +1,56 @@
+// JieLi RCSP uses AE01 for commands and AE02 for notifications.
+// A connection owns its write queue. Reconnecting creates a fresh session.
+export async function connectRcsp(
+  device: BluetoothDevice,
+  receive: (packet: Uint8Array) => void,
+  disconnected: () => void,
+) {
+  if (!device.gatt) throw new Error('Bluetooth GATT is unavailable')
+  const server = await device.gatt.connect()
+  let open = true
+  let rx: BluetoothRemoteGATTCharacteristic | undefined
+  function notify() {
+    const value = rx?.value
+    if (open && value) receive(new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice())
+  }
+  function close() {
+    if (!open) return
+    open = false
+    device.removeEventListener('gattserverdisconnected', close)
+    rx?.removeEventListener('characteristicvaluechanged', notify)
+    server.disconnect()
+    disconnected()
+  }
+  device.addEventListener('gattserverdisconnected', close)
+  try {
+    const service = await server.getPrimaryService(0xae00)
+    const tx = await service.getCharacteristic(0xae01)
+    rx = await service.getCharacteristic(0xae02)
+    if (!tx.properties.writeWithoutResponse || !rx.properties.notify) {
+      throw new Error('Missing RCSP channel properties')
+    }
+    rx.addEventListener('characteristicvaluechanged', notify)
+    await rx.startNotifications()
+    let pending = Promise.resolve()
+    return {
+      close,
+      send(packet: Uint8Array) {
+        const bytes = packet.slice()
+        pending = pending.then(async () => {
+          // ATT's minimum payload is 20 bytes. Chrome does not expose the MTU.
+          for (let offset = 0; offset < bytes.length; offset += 20) {
+            if (!open) throw new Error('RCSP disconnected')
+            await tx.writeValueWithoutResponse(bytes.subarray(offset, offset + 20))
+          }
+        }).catch(error => {
+          close()
+          throw error
+        })
+        return pending
+      },
+    }
+  } catch (error) {
+    close()
+    throw error
+  }
+}
