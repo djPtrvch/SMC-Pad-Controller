@@ -1,5 +1,7 @@
 import type { OtaLog } from './rcsp-trace'
 
+const NOTIFICATION_TIMEOUT_MS = 8000
+
 // JieLi RCSP uses AE01 for commands and AE02 for notifications.
 // A connection owns its write queue. Reconnecting creates a fresh session.
 export async function connectRcsp(
@@ -14,6 +16,7 @@ export async function connectRcsp(
   log('GATT connected')
   let open = true
   let rx: BluetoothRemoteGATTCharacteristic | undefined
+  let abortSubscription: (() => void) | undefined
   function notify() {
     const value = rx?.value
     if (open && value) receive(new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice())
@@ -21,6 +24,7 @@ export async function connectRcsp(
   function close() {
     if (!open) return
     open = false
+    abortSubscription?.()
     device.removeEventListener('gattserverdisconnected', close)
     rx?.removeEventListener('characteristicvaluechanged', notify)
     server.disconnect()
@@ -37,7 +41,26 @@ export async function connectRcsp(
     }
     rx.addEventListener('characteristicvaluechanged', notify)
     log('GATT AE01 write without response / AE02 notify found')
-    await rx.startNotifications()
+    log('GATT AE02 subscribing; waiting for notification setup (CCCD 0x2902)')
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      // Android's startNotifications() waits for the CCCD write callback. A
+      // missing callback must not keep the page busy or let RCSP use AE01.
+      const interrupted = new Promise<never>((_, reject) => {
+        abortSubscription = () => reject(new Error('Bluetooth disconnected during AE02 subscription'))
+        timer = setTimeout(() => reject(new Error('GATT AE02 notification subscription timed out after 8 s')),
+          NOTIFICATION_TIMEOUT_MS)
+      })
+      await Promise.race([interrupted, rx.startNotifications()])
+      if (!open || !server.connected) throw new Error('Bluetooth disconnected during AE02 subscription')
+    } catch (error) {
+      const reason = error instanceof Error ? `${error.name}: ${error.message}` : String(error)
+      log(`GATT AE02 subscription failed: ${reason}`)
+      throw new Error(`AE02 notification setup: ${reason}`, { cause: error })
+    } finally {
+      clearTimeout(timer)
+      abortSubscription = undefined
+    }
     log('GATT AE02 notifications enabled')
     let pending = Promise.resolve()
     return {
