@@ -137,6 +137,7 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
               transfer.chooseLoader(null)
               trace.stage('Verified loader identity and mandatory OTA mode; resuming the existing transfer')
               progress(0)
+              firstRead = true
               callback.onResult(peer.deviceId)
             } catch (error) {
               if (attached) closeChannel()

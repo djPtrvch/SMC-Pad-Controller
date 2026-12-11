@@ -61,7 +61,11 @@ export function rcspTrace(log: OtaLog) {
   return {
     phase: () => phase,
     stage(next: string) { phase = next; log(next); },
-    reset() { rx = new Uint8Array(0); },
+    reset() {
+      rx = new Uint8Array(0);
+      frameCount = 0;
+      firstBlock = true;
+    },
     send(data: Uint8Array) { packet('TX', data); },
     receive(data: Uint8Array) {
       if (!rx.length && data[0] !== 0xfe) { packet('RX', data); return; }

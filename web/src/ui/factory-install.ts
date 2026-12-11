@@ -128,9 +128,10 @@ async function load(file: File) {
     status = t('This build has no JAMboPAD factory OTA image')
     return
   }
-  const { version, sha256 } = await manifest.json()
+  const { version, sha256, md5 } = await manifest.json()
   if (typeof version !== 'string' || !/^0\.8\.\d+$/.test(version) ||
-      typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256))
+      typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256) ||
+      typeof md5 !== 'string' || !/^[0-9a-f]{32}$/.test(md5))
     throw new Error(t('Invalid JAMboPAD build manifest'))
   const response = await fetch('factory005/app.bin', { cache: 'no-cache' })
   if (!response.ok) throw new Error(t('This build has no JAMboPAD factory OTA image'))
@@ -138,7 +139,7 @@ async function load(file: File) {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', data))
   if (Array.from(digest, b => b.toString(16).padStart(2, '0')).join('') !== sha256)
     throw new Error(t('JAMboPAD image checksum mismatch'))
-  target = { version, image: assembleFactoryImage(stock, new Uint8Array(data)) }
+  target = { version, image: assembleFactoryImage(stock, new Uint8Array(data), md5) }
 }
 
 async function flash(selected: BluetoothDevice, image: Uint8Array, expected: string) {

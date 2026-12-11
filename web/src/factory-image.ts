@@ -17,19 +17,49 @@ function requireLayout(condition: boolean) {
   if (!condition) throw new Error('Unsupported factory 005 partition layout')
 }
 
-function codeArea(flash: Uint8Array, app: Uint8Array, vmStart: number) {
-  // The verified stock 005 image carries the SFC seed table in its first sector.
+function containerSeed(flash: Uint8Array) {
   const table = flash.subarray(0xeec, 0xf0c)
   const sum = table.subarray(0, 16).reduce((a, b) => a + b, 0) & 255
   const limit = sum >= 0xe0 ? 0xaa : sum <= 0x10 ? 0x55 : sum
-  const seed = table.subarray(16).reduce((key, byte, i) =>
+  return table.subarray(16).reduce((key, byte, i) =>
     key | (Number((byte ^ table[15 - i]) < limit) << i), 0)
-  const area = flash.subarray(appBase)
-  function cipher() {
-    for (let offset = 0; offset < area.length; offset += 32)
-      encCipher(area, offset, Math.min(32, area.length - offset), seed ^ (offset >>> 2))
+}
+
+function sfcCipher(bytes: Uint8Array, position: number, seed: number) {
+  requireLayout(position % 32 === 0)
+  for (let offset = 0; offset < bytes.length; offset += 32) {
+    encCipher(bytes, offset, Math.min(32, bytes.length - offset), seed ^ ((position + offset) >>> 2))
   }
-  cipher()
+}
+
+function stockResources(area: Uint8Array, start: number, md5: string) {
+  let offset = start
+  const resources = ['config.dat', 'md5.bin'].map((name, index) => {
+    const header = area.subarray(offset, offset + 32)
+    requireLayout(header.length === 32 && u16(header, 0) === crc16(header.subarray(2)) &&
+      nameOf(header.subarray(16)) === name && u32(header, 4) === 32 &&
+      header[12] === 0x82 && u16(header, 14) === index)
+    const size = u32(header, 8)
+    requireLayout(size >= 32 && offset + size <= area.length)
+    const resource = area.slice(offset, offset + size)
+    const contents = resource.subarray(32)
+    requireLayout(u16(header, 2) === crc16(contents))
+    offset += size
+    if (name === 'md5.bin') {
+      requireLayout(contents.length === 32 && /^[0-9a-f]{32}$/.test(nameOf(contents)))
+      contents.set(new TextEncoder().encode(md5))
+      put16(resource, 2, crc16(contents))
+      put16(resource, 0, crc16(resource.subarray(2, 32)))
+    }
+    return resource
+  })
+  return resources
+}
+
+function codeArea(flash: Uint8Array, app: Uint8Array, md5: string, vmStart: number, seed: number) {
+  requireLayout(containerSeed(flash) === seed)
+  const area = flash.subarray(appBase)
+  sfcCipher(area, 0, seed)
   const directory = Array.from({ length: 9 }, (_, i) => area.subarray(i * 32, (i + 1) * 32))
   requireLayout(directory.every(row => crc16(row.subarray(2)) === u16(row, 0)))
   const [head, program, config, vm, protection, ...reserved] = directory
@@ -43,11 +73,20 @@ function codeArea(flash: Uint8Array, app: Uint8Array, vmStart: number) {
   const cfg = area.slice(oldConfig, oldConfig + configLen)
   requireLayout(cfg.length === configLen && crc16(cfg) === u16(config, 2))
   const configAt = Math.ceil((dirBytes + app.length) / 4) * 4
+  const oldEnd = u32(head, 8)
+  requireLayout(oldEnd === oldConfig + configLen && u16(head, 2) === crc16(area.subarray(32, oldEnd)))
+  const resources = stockResources(area, oldEnd, md5)
   const end = configAt + cfg.length
-  requireLayout(app.length > 0 && end <= area.length && appBase + end <= vmStart)
+  const used = end + resources.reduce((length, entry) => length + entry.length, 0)
+  requireLayout(app.length > 0 && used <= area.length && appBase + used <= vmStart)
   area.fill(255, dirBytes)
   area.set(app, dirBytes)
   area.set(cfg, configAt)
+  let resourceAt = end
+  for (const entry of resources) {
+    area.set(entry, resourceAt)
+    resourceAt += entry.length
+  }
   put32(program, 8, app.length)
   put16(program, 2, crc16(app))
   put32(config, 4, configAt)
@@ -55,45 +94,65 @@ function codeArea(flash: Uint8Array, app: Uint8Array, vmStart: number) {
   for (const row of [program, config]) put16(row, 0, crc16(row.subarray(2)))
   put16(head, 2, crc16(area.subarray(32, end)))
   put16(head, 0, crc16(head.subarray(2)))
-  cipher()
+  // The factory tool leaves padding beyond the last resource physically erased.
+  sfcCipher(area.subarray(0, used), 0, seed)
 }
 
 /** Build only from UFW returned by readStock005 and the CI-built JAMboPAD app. */
-export function assembleFactoryImage(stock: Uint8Array, app: Uint8Array): Uint8Array {
-  const output = stock.slice()
-  const header = output.subarray(0, headerBytes)
+export function assembleFactoryImage(stock: Uint8Array, app: Uint8Array, md5: string): Uint8Array {
+  requireLayout(/^[0-9a-f]{32}$/.test(md5))
+  const header = stock.slice(0, headerBytes)
   encCipher(header, 0, headerBytes)
   const count = u16(header, 8)
-  const list = output.subarray(headerBytes, headerBytes + count * entryBytes)
-  requireLayout(count === names.length && u16(header, 0) === crc16(header.subarray(2)) &&
-    u16(header, 2) === crc16(list))
-  const records = names.map((name, i) => {
+  const list = stock.subarray(headerBytes, headerBytes + count * entryBytes)
+  requireLayout(count === names.length && u32(header, 4) === stock.length &&
+    u16(header, 0) === crc16(header.subarray(2)) && u16(header, 2) === crc16(list))
+  const seed = containerSeed(stock.subarray(0x400, 0x1400))
+  let sourceAt = 0x400
+  let outputAt = 0x400
+  const output = new Uint8Array(stock.length)
+  const outputList = output.subarray(headerBytes, headerBytes + count * entryBytes)
+  let index = 0
+  names.forEach((name, i) => {
     const row = list.slice(i * entryBytes, (i + 1) * entryBytes)
     encCipher(row, 0, entryBytes)
     const offset = u32(row, 8)
     const length = u32(row, 12)
-    requireLayout(nameOf(row.subarray(64)) === name && offset >= 0x400 &&
-      offset + u32(row, 16) <= output.length && length <= u32(row, 16))
-    const data = output.subarray(offset, offset + length)
+    const padded = u32(row, 16)
+    requireLayout(nameOf(row.subarray(64)) === name && u16(row, 2) === i &&
+      offset === sourceAt && offset + padded <= stock.length &&
+      padded === Math.ceil(length / 32) * 32)
+    sourceAt += padded
+    if (name === 'USRFLASH') return // Preserve the controller's presets.
+
+    const data = stock.slice(offset, offset + padded)
     if (name === 'flash.bin' || name === 'flash2.bin') {
       requireLayout(crc16(data) === u16(row, 4))
-      codeArea(data, app, name === 'flash.bin' ? 0x26000 : 0x25a00)
+      codeArea(data, app, md5, name === 'flash.bin' ? 0x26000 : 0x25a00, seed)
       put16(row, 4, crc16(data))
+    } else if (name === 'isd_config.ini' || name === 'script.ver' || name === 'blimit.bin') {
+      // These sections use the absolute UFW position, unlike the code area
+      // in flash.bin and flash2.bin. Their recorded CRC covers plaintext.
+      sfcCipher(data, offset, seed)
+      requireLayout(crc16(data.subarray(0, length)) === u16(row, 4))
+      sfcCipher(data, outputAt, seed)
+    } else {
+      requireLayout(crc16(data.subarray(0, length)) === u16(row, 4))
     }
-    if (name === 'USRFLASH') output.fill(0, offset, offset + u32(row, 16))
-    return row
-  })
-  // No preset write record in the custom image. Keep the loader's file offsets.
-  records.splice(2, 1)
-  list.fill(0)
-  records.forEach((row, i) => {
-    put16(row, 2, i)
+    output.set(data, outputAt)
+    put32(row, 8, outputAt)
+    put16(row, 2, index)
     encCipher(row, 0, entryBytes)
-    list.set(row, i * entryBytes)
+    outputList.set(row, index * entryBytes)
+    outputAt += padded
+    index++
   })
-  put16(header, 8, records.length)
-  put16(header, 2, crc16(list.subarray(0, records.length * entryBytes)))
+  requireLayout(sourceAt === stock.length)
+  put32(header, 4, outputAt)
+  put16(header, 8, index)
+  put16(header, 2, crc16(outputList.subarray(0, index * entryBytes)))
   put16(header, 0, crc16(header.subarray(2)))
   encCipher(header, 0, headerBytes)
-  return output
+  output.set(header)
+  return output.slice(0, outputAt)
 }

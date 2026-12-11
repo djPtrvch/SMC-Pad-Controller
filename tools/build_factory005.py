@@ -87,6 +87,7 @@ def main():
     (args.output / "app.bin").write_bytes(app)
     (args.output / "manifest.json").write_text(json.dumps({
         "version": "0.8.0", "sha256": hashlib.sha256(app).hexdigest(),
+        "md5": hashlib.md5(app, usedforsecurity=False).hexdigest(),
     }) + "\n")
 
 

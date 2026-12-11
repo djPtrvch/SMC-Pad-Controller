@@ -69,3 +69,17 @@ it('reuses the GATT session from device identification through AE02 setup', asyn
   expect(log).toHaveBeenCalledWith('GATT reusing controller connection for RCSP')
   link.close()
 })
+
+it('delivers serialized 512-byte OTA replies over ATT without reordering or truncating the last fragment', async () => {
+  const { device, tx } = mockGatt(async () => {})
+  const link = await connectRcsp(device, vi.fn(), vi.fn())
+  const payload = Uint8Array.from({ length: 522 }, (_, index) => index & 255)
+  const tail = Uint8Array.of(254, 220, 186, 0, 229, 0, 2, 0, 2, 239)
+  await Promise.all([link.send(payload), link.send(tail)])
+  const fragments = tx.writeValueWithoutResponse.mock.calls.map(([data]) => data as Uint8Array)
+  expect(fragments.map(data => data.length)).toEqual([...Array(26).fill(20), 2, 10])
+  expect(Uint8Array.from(fragments.flatMap(data => Array.from(data)))).toEqual(
+    Uint8Array.from([...payload, ...tail]),
+  )
+  link.close()
+})
