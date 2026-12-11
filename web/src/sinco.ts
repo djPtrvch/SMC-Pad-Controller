@@ -117,31 +117,49 @@ export function parsePacket(p: Uint8Array): { cmd: number; body: Uint8Array; ok:
 export class SincoLink {
   private waiting: ((p: { cmd: number; body: Uint8Array; ok: boolean } | null) => void) | null = null;
 
-  constructor(readonly input: MIDIInput, readonly output: MIDIOutput) {
-    input.onmidimessage = (e: MIDIMessageEvent) => {
-      if (!e.data || e.data[0] !== 0xf0 || !this.waiting) return;
-      const w = this.waiting;
-      this.waiting = null;
-      w(parsePacket(sincoUnpack(new Uint8Array(e.data))));
-    };
+  constructor(readonly input: MIDIInput, readonly output: MIDIOutput, private readonly ensureConnected?: () => void) {
+    input.addEventListener('midimessage', this.receive);
   }
+
+  private receive = (e: MIDIMessageEvent) => {
+    const data = e.data;
+    if (!data || data[0] !== 0xf0 || data[data.length - 1] !== 0xf7) return;
+    const packet = parsePacket(sincoUnpack(data));
+    if (packet?.ok) this.waiting?.(packet);
+  };
 
   close() {
-    this.input.onmidimessage = null;
+    this.input.removeEventListener('midimessage', this.receive);
+    this.waiting?.(null);
   }
 
-  request(cmd: number, payload: Uint8Array = new Uint8Array(0), timeoutMs = 2000) {
-    return new Promise<{ cmd: number; body: Uint8Array; ok: boolean } | null>((resolve) => {
-      const timer = setTimeout(() => { this.waiting = null; resolve(null); }, timeoutMs);
-      this.waiting = (p) => { clearTimeout(timer); resolve(p); };
-      this.output.send(sincoSysex(makePacket(cmd, payload)));
+  private request(cmd: number, payload: Uint8Array = new Uint8Array(0), timeoutMs = 2000) {
+    this.ensureConnected?.();
+    return new Promise<ReturnType<typeof parsePacket>>((resolve, reject) => {
+      const finish = (packet: ReturnType<typeof parsePacket>) => {
+        clearTimeout(timer);
+        this.waiting = null;
+        resolve(packet);
+      };
+      const timer = setTimeout(() => finish(null), timeoutMs);
+      this.waiting = finish;
+      try {
+        this.output.send(sincoSysex(makePacket(cmd, payload)));
+      } catch (e) {
+        clearTimeout(timer);
+        this.waiting = null;
+        reject(e);
+      }
     });
   }
 
   async name(): Promise<string> {
     const r = await this.request(0x11, undefined, 1000);
-    if (!r || r.cmd !== 0x11) throw new Error('the stock firmware does not answer on its Private MIDI port');
-    return ascii(r.body).replace(/\0.*$/, '');
+    if (!r || r.cmd !== 0x11 || !r.body.length) {
+      this.ensureConnected?.();
+      throw new Error('No valid SINCO reply. Check the selected ports and connect a powered stock SMC-PAD by USB.');
+    }
+    return ascii(r.body).split('\0', 1)[0];
   }
 
   // 0x23: type 0, addr u32, len u24 -> type, addr, len, data
@@ -227,8 +245,12 @@ export async function installFromStock(link: SincoLink, files: InstallFiles, dry
   const bad = checkDirectory(dir, m.template);
   if (bad) throw new Error(`${bad}: this pad's firmware is not the one the installer was built for. Nothing was written.`);
   const cfgOff = u32(dir, 0x40 + 4), cfgSize = u32(dir, 0x40 + 8);
+  const expectedCfg = hex(m.cfgTool);
+  if (cfgSize !== expectedCfg.length || m.dest + cfgOff + cfgSize > 0x80000) {
+    throw new Error('cfg_tool.bin differs from the one the installer was built with. Nothing was written.');
+  }
   const cfg = await link.read(m.dest + cfgOff, cfgSize);
-  if (!eq(cfg, hex(m.cfgTool))) throw new Error('cfg_tool.bin differs from the one the installer was built with. Nothing was written.');
+  if (!eq(cfg, expectedCfg)) throw new Error('cfg_tool.bin differs from the one the installer was built with. Nothing was written.');
   say('directory and cfg_tool.bin as expected');
 
   say(`installer ${files.installer.length} bytes at ${m.installDir.toString(16)}, staging ${files.stage.length} bytes at ${m.stage.toString(16)}`);

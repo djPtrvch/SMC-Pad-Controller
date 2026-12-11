@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { appDirHead, crc16, encCipher, makePacket, parsePacket, sector0Keystream, sincoSysex, sincoUnpack, withBootDir } from './sinco';
 
@@ -32,22 +32,34 @@ describe('the same as open-smc-pad host tools', () => {
 // ------------------------------------------------------------------ a fake stock pad
 
 import { InstallFiles, SincoLink, installFromStock } from './sinco';
+import { StockInstall } from './stock-install';
+
+class FakePort extends EventTarget {
+  state: MIDIPortDeviceState = 'connected';
+  manufacturer = 'M-Vave';
+  async open() { return this; }
+  constructor(readonly id: string, readonly type: MIDIPortType, public name: string) { super(); }
+}
 
 class FakeStock {
   flash = new Uint8Array(0x80000).fill(0xff);
   K = sector0Keystream();
   breakSector0 = false;
-  onmidimessage: ((e: { data: Uint8Array }) => void) | null = null;
-  input = this as unknown as MIDIInput;
-  output = { send: (b: Uint8Array) => this.handle(Uint8Array.from(b)) } as unknown as MIDIOutput;
+  commands: number[] = [];
+  input = new FakePort('in', 'input', 'SMC-PAD-Private');
+  output = Object.assign(new FakePort('out', 'output', 'SMC-PAD-Private'), {
+    send: (b: Uint8Array) => this.handle(Uint8Array.from(b)),
+  });
+  link() { return new SincoLink(this.input as unknown as MIDIInput, this.output as unknown as MIDIOutput); }
 
   reply(cmd: number, payload: number[]) {
     const m = sincoSysex(makePacket(cmd, Uint8Array.from(payload)));
-    queueMicrotask(() => this.onmidimessage?.({ data: m }));
+    queueMicrotask(() => this.input.dispatchEvent(Object.assign(new Event('midimessage'), { data: m })));
   }
 
   handle(sx: Uint8Array) {
     const p = parsePacket(sincoUnpack(sx))!;
+    this.commands.push(p.cmd);
     const b = p.body;
     const addr = b[1] | (b[2] << 8) | (b[3] << 16) | (b[4] << 24);
     if (p.cmd === 0x11) return this.reply(0x11, [...new TextEncoder().encode('SMC-PAD_004'), 0]);
@@ -89,12 +101,13 @@ function setup() {
     installer: Uint8Array.from({ length: 0x1800 }, (_, i) => (i * 7) & 255),
     stage: Uint8Array.from({ length: 0x2100 }, (_, i) => (i * 13) & 255),
   };
-  return { pad, files, link: new SincoLink(pad.input, pad.output) };
+  return { pad, files };
 }
 
 describe('install from stock (fake pad)', () => {
   it('writes the images and points sector 0 at the installer', async () => {
-    const { pad, files, link } = setup();
+    const { pad, files } = setup();
+    const link = pad.link();
     const log: string[] = [];
     expect(await installFromStock(link, files, false, (l) => log.push(l), () => undefined)).toBe(true);
     expect(Array.from(pad.flash.slice(0x41000, 0x41000 + files.installer.length))).toEqual(Array.from(files.installer));
@@ -102,20 +115,24 @@ describe('install from stock (fake pad)', () => {
     expect(appDirHead(pad.flash.slice(0, 4096))[1]).toBe(0x41000);
   });
   it('a dry run writes nothing', async () => {
-    const { pad, files, link } = setup();
+    const { pad, files } = setup();
+    const link = pad.link();
     const before = pad.flash.slice();
     expect(await installFromStock(link, files, true, () => undefined, () => undefined)).toBe(false);
     expect(pad.flash).toEqual(before);
+    expect(new Set(pad.commands)).toEqual(new Set([0x11, 0x23]));
   });
   it('another directory: refused before writing', async () => {
-    const { pad, files, link } = setup();
+    const { pad, files } = setup();
+    const link = pad.link();
     pad.flash[0x1000 + 5 * 32 + 6] ^= 1;                     // BTIF offset differs
     const before = pad.flash.slice();
     await expect(installFromStock(link, files, false, () => undefined, () => undefined)).rejects.toThrow(/Nothing was written/);
     expect(pad.flash).toEqual(before);
   });
   it('sector 0 does not read back: the original is put back', async () => {
-    const { pad, files, link } = setup();
+    const { pad, files } = setup();
+    const link = pad.link();
     const orig = pad.flash.slice(0, 4096);
     pad.breakSector0 = true;
     let n = 0;
@@ -127,5 +144,123 @@ describe('install from stock (fake pad)', () => {
     };
     await expect(installFromStock(link, files, false, () => undefined, () => undefined)).rejects.toThrow(/restored the original/);
     expect(Array.from(pad.flash.slice(0, 4096))).toEqual(Array.from(orig));
+  });
+});
+
+function stockSession() {
+  const { pad, files } = setup();
+  const access = Object.assign(new EventTarget(), {
+    inputs: new Map([[pad.input.id, pad.input]]),
+    outputs: new Map([[pad.output.id, pad.output]]),
+    sysexEnabled: true,
+  });
+  const stock = new StockInstall(() => undefined);
+  stock.setAccess(access as unknown as MIDIAccess);
+  const load = vi.fn(async () => files);
+  const run = (install = false) => stock.run(install, load, () => undefined, () => undefined);
+  const changeState = (port: FakePort, state: MIDIPortDeviceState) => {
+    port.state = state;
+    access.dispatchEvent(Object.assign(new Event('statechange'), { port }));
+  };
+  return { pad, access, stock, load, run, changeState };
+}
+
+describe('first-install port selection and authorization', () => {
+  it('finds a unique service pair and lists every input and output independently', () => {
+    const { pad, access, stock } = stockSession();
+    const extra = new FakePort('keys', 'input', 'Keyboard');
+    access.inputs.set(extra.id, extra);
+    expect(stock.input).toBe(pad.input);
+    expect(stock.output).toBe(pad.output);
+    expect(stock.ports('input')).toEqual([pad.input, extra]);
+    expect(stock.ports('output')).toEqual([pad.output]);
+
+    const duplicate = new FakePort('private-2', 'input', 'SMC-PAD-Private');
+    access.inputs.set(duplicate.id, duplicate);
+    expect(stock.input).toBeUndefined();
+    stock.select('input', duplicate.id);
+    expect(stock.input).toBe(duplicate);
+  });
+
+  it('requires explicit choices for Android names and verifies them with read-only SINCO', async () => {
+    const { pad, stock, load, run } = stockSession();
+    pad.input.name = 'SMC-PAD MIDI 2';
+    pad.output.name = 'USB MIDI Port 3';
+    expect(stock.canInstall).toBe(false);
+    await expect(run(true)).rejects.toThrow(/Run CHECK/);
+    await expect(run()).rejects.toThrow(/Choose a connected MIDI input and output/);
+    expect(load).not.toHaveBeenCalled();
+    expect(pad.commands).toEqual([]);
+    stock.select('input', pad.input.id);
+    stock.select('output', pad.output.id);
+    await run();
+    expect(stock.canInstall).toBe(true);
+    expect(new Set(pad.commands)).toEqual(new Set([0x11, 0x23]));
+    await run(true);
+    expect(pad.commands).toContain(0x21);
+    expect(pad.commands).toContain(0x22);
+    expect(stock.canInstall).toBe(false);
+  });
+
+  it('revokes authorization after changing ports or disconnecting and reconnecting', async () => {
+    const { pad, stock, run, changeState } = stockSession();
+    await run();
+    stock.select('input', pad.input.id);
+    expect(stock.canInstall).toBe(false);
+    await run();
+    changeState(pad.output, 'disconnected');
+    expect(stock.canInstall).toBe(false);
+    expect(stock.ports('output')[0].state).toBe('disconnected');
+    changeState(pad.output, 'connected');
+    await expect(run(true)).rejects.toThrow(/Run CHECK/);
+    expect(pad.commands).not.toContain(0x21);
+  });
+
+  it('rejects an otherwise matching pad without SysEx permission', async () => {
+    const { pad, access, stock, run } = stockSession();
+    access.sysexEnabled = false;
+    await expect(run()).rejects.toThrow(/Allow MIDI with SysEx/);
+    expect(stock.canInstall).toBe(false);
+    expect(pad.commands).toEqual([]);
+  });
+
+  it('rejects a corrupt SINCO identity response and leaves INSTALL locked', async () => {
+    vi.useFakeTimers();
+    try {
+      const { pad, stock, run } = stockSession();
+      const reply = makePacket(0x11, new TextEncoder().encode('SMC-PAD_004'));
+      reply[reply.length - 1] ^= 1;
+      pad.output.send = () => pad.input.dispatchEvent(Object.assign(new Event('midimessage'), { data: sincoSysex(reply) }));
+      const result = expect(run()).rejects.toThrow(/No valid SINCO reply/);
+      await vi.advanceTimersByTimeAsync(1000);
+      await result;
+      expect(stock.canInstall).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('blocks INSTALL after an incompatible directory or a failed repeat check', async () => {
+    const { pad, stock, run } = stockSession();
+    await run();
+    pad.flash[0x1000 + 5 * 32 + 6] ^= 1;
+    await expect(run()).rejects.toThrow(/Nothing was written/);
+    expect(stock.canInstall).toBe(false);
+    await expect(run(true)).rejects.toThrow(/Run CHECK/);
+    expect(pad.commands).not.toContain(0x21);
+  });
+
+  it('never writes if the pad reconnects while INSTALL is loading the images', async () => {
+    const { pad, stock, run, load, changeState } = stockSession();
+    await run();
+    const files = await load();
+    load.mockImplementationOnce(async () => {
+      changeState(pad.input, 'disconnected');
+      changeState(pad.input, 'connected');
+      return files;
+    });
+    await expect(run(true)).rejects.toThrow(/ports changed or disconnected/);
+    expect(stock.canInstall).toBe(false);
+    expect(pad.commands).not.toContain(0x21);
   });
 });

@@ -122,3 +122,7 @@ svg .hit { fill: transparent; }
 .bank-who { font-size: 13px; font-weight: 800; letter-spacing: .06em; }
 .bank-arrow { color: var(--dim); }
 .editor .field:has(.seg) { grid-column: 1 / -1; }
+
+.stock-install .field { min-width: min(100%, 180px); }
+.stock-install select { width: 100%; text-overflow: ellipsis; }
+.stock-install .log { margin-top: 8px; overflow-wrap: anywhere; }
