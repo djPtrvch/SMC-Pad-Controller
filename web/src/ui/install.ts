@@ -23,6 +23,17 @@ const st = {
 
 const stock = new StockInstall(changed);
 
+// Public summary of the verified 005 report. Keep live diagnostics and flash data out of the URL.
+const stock005Issue = new URL('https://github.com/fedepaj/open-smc-pad/issues/new');
+stock005Issue.search = new URLSearchParams({
+  title: 'First-install compatibility with SMC-PAD_005',
+  body: [
+    'On an M-Vave SMC-PAD running `SMC-PAD_005`, Chrome on a Pixel 7 read the full 512 KiB via SINCO over USB-C without read errors.',
+    'The `VM` entry covers `0x26000–0x75000`. Its last four bytes are `00 F0 00 00`, compared with `00 10 00 00` in the v0.1.1 template. All nine directory entry CRCs are valid, `cfg_tool.bin` matches, and the installer and staging ranges are blank.',
+    'Has anyone verified first installation on `SMC-PAD_005`, including SINCO erase/write and booting into DFU after a power cycle? Is the meaning of the VM tag difference known? This pad has only been tested with read commands.',
+  ].join('\n\n'),
+}).toString();
+
 async function getInstallFile(name: string) {
   const response = await fetch(`install/${name}`, { cache: 'no-cache' });
   if (!response.ok) throw new Error('the installer images are not in this build of the page');
@@ -247,6 +258,7 @@ export function installSection(writeFirmware: () => void): HTMLElement {
       h('button', { onclick: () => { void copyLog(); } }, 'COPY DIAGNOSTIC LOG'),
       h('button', { disabled: busy || st.step === 1 || !midiSupported(), onclick: () => run('export', () => go('export')) }, 'EXPORT FLASH DIAGNOSTICS'),
       st.exportFile ? h('button', { onclick: () => download(st.exportFile!.name, st.exportFile!.json) }, 'DOWNLOAD FLASH DIAGNOSTICS') : null,
+      h('button', { onclick: () => { window.open(stock005Issue.href, '_blank', 'noopener,noreferrer'); } }, 'OPEN 005 ISSUE DRAFT'),
     ),
     h('p', { class: 'hint' }, 'A flash export only reads the pad. It may include factory identifiers and personal settings. Share the file privately.'),
     stock.busy && st.progress > 0 ? h('progress', { value: st.progress, max: 1 }) : null,

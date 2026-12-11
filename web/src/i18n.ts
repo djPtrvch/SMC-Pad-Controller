@@ -66,6 +66,7 @@ const RU: Record<string, string> = {
     'Chrome показывает здесь только USB-устройства, к которым сайту уже выдан доступ. Пэд с заводской прошивкой может быть виден в MIDI и отсутствовать в этом списке. WebUSB используется после перезапуска пэда в режиме загрузчика.',
   'Connect one powered stock SMC-PAD with a USB-C data cable. CHECK tries to find the service ports using SINCO. You can also select both ports manually.':
     'Подключите один включённый SMC-PAD с заводской прошивкой кабелем USB-C с передачей данных. ПРОВЕРКА ищет служебные порты по SINCO. Оба порта также можно выбрать вручную.',
+  'OPEN 005 ISSUE DRAFT': 'ОТКРЫТЬ ЧЕРНОВИК ДЛЯ 005',
   'EXPORT FLASH DIAGNOSTICS': 'СЧИТАТЬ ДАННЫЕ FLASH', 'DOWNLOAD FLASH DIAGNOSTICS': 'СКАЧАТЬ ДАННЫЕ FLASH',
   'A flash export only reads the pad. It may include factory identifiers and personal settings. Share the file privately.':
     'Экспорт только читает данные пэда. В файл могут попасть заводские идентификаторы и личные настройки. Передавайте файл приватно.',
