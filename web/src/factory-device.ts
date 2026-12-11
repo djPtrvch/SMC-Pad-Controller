@@ -2,9 +2,10 @@ import { BLE_CHAR, BLE_SERVICE } from './device'
 import { parseSysex, sysex } from './protocol'
 import { makePacket, parsePacket } from './sinco'
 
-export async function factoryVersion(device: BluetoothDevice, factory: boolean) {
+export async function factoryVersion(device: BluetoothDevice, factory: boolean, keepConnected = false) {
   if (!device.gatt) throw new Error('Bluetooth GATT is unavailable')
-  const gatt = await device.gatt.connect()
+  const gatt = device.gatt.connected ? device.gatt : await device.gatt.connect()
+  let verified = false
   let notification: BluetoothRemoteGATTCharacteristic | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let listener: EventListener = () => {}
@@ -35,12 +36,14 @@ export async function factoryVersion(device: BluetoothDevice, factory: boolean) 
     await rx.startNotifications()
     await tx.writeValueWithoutResponse(new Uint8Array(makePacket(0x11)))
     if (factory) await tx.writeValueWithoutResponse(new Uint8Array(sysex(1)))
-    return await Promise.race([reply, new Promise<never>((_, reject) => {
+    const version = await Promise.race([reply, new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error('Controller did not report its firmware version')), 3500)
     })])
+    verified = true
+    return version
   } finally {
     clearTimeout(timer)
     notification?.removeEventListener('characteristicvaluechanged', listener)
-    gatt.disconnect()
+    if (!verified || !keepConnected) gatt.disconnect()
   }
 }

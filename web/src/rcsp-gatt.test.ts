@@ -57,3 +57,15 @@ it('enables RCSP after the notification subscription is confirmed', async () => 
   expect(tx.writeValueWithoutResponse).toHaveBeenCalledWith(Uint8Array.of(1))
   link.close()
 })
+
+it('reuses the GATT session from device identification through AE02 setup', async () => {
+  const { device, server } = mockGatt(async () => {})
+  const connect = vi.fn(async () => server)
+  Object.assign(device, { gatt: Object.assign(server, { connect }) })
+  const log = vi.fn()
+  const link = await connectRcsp(device, vi.fn(), vi.fn(), log)
+  expect(connect).not.toHaveBeenCalled()
+  expect(server.disconnect).not.toHaveBeenCalled()
+  expect(log).toHaveBeenCalledWith('GATT reusing controller connection for RCSP')
+  link.close()
+})

@@ -81,15 +81,19 @@ async function perform(action: () => Promise<void>) {
 }
 
 async function connect() {
-  device = undefined
-  version = ''
   const selected = await navigator.bluetooth.requestDevice({
     filters: [{ name: 'SMC-PAD' }, { namePrefix: 'JAMboPAD' }],
     optionalServices: [0xae00, 0xae40, BLE_SERVICE],
   })
-  const detected = await factoryVersion(selected, selected.name?.startsWith('JAMboPAD') ?? false)
-  if (detected !== 'SMC-PAD_005' && detected !== 'JAMboPAD_000' && !/^0\.8\.\d+$/.test(detected))
+  if (device && device !== selected) device.gatt?.disconnect()
+  device = undefined
+  version = ''
+  // Keep the Chrome GATT session alive from the version query through AE02 setup.
+  const detected = await factoryVersion(selected, selected.name?.startsWith('JAMboPAD') ?? false, true)
+  if (detected !== 'SMC-PAD_005' && detected !== 'JAMboPAD_000' && !/^0\.8\.\d+$/.test(detected)) {
+    selected.gatt?.disconnect()
     throw new Error(t('Unsupported firmware for factory OTA'))
+  }
   version = detected
   device = selected
 }
@@ -122,7 +126,7 @@ async function flash(selected: BluetoothDevice, image: Uint8Array, expected: str
   // Recheck the live device. Page state may be stale after a power cycle.
   try {
     log('Reading controller firmware version before OTA')
-    if (await factoryVersion(selected, version !== 'SMC-PAD_005') !== version)
+    if (await factoryVersion(selected, version !== 'SMC-PAD_005', true) !== version)
       throw new Error(t('Controller firmware changed. Connect it again.'))
     log(`Controller confirmed ${version}`)
     status = t('Transferring firmware')
@@ -153,6 +157,7 @@ async function flash(selected: BluetoothDevice, image: Uint8Array, expected: str
     throw new Error(t('Firmware version after restart could not be verified'))
   } catch (error) {
     log(`STOP: ${error instanceof Error ? error.message : String(error)}`)
+    if (selected.gatt?.connected) selected.gatt.disconnect()
     device = undefined
     version = ''
     throw error

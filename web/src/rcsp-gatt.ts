@@ -11,8 +11,9 @@ export async function connectRcsp(
   log: OtaLog = () => {},
 ) {
   if (!device.gatt) throw new Error('Bluetooth GATT is unavailable')
-  log('GATT connecting')
-  const server = await device.gatt.connect()
+  const connected = device.gatt.connected
+  log(connected ? 'GATT reusing controller connection for RCSP' : 'GATT connecting')
+  const server = connected ? device.gatt : await device.gatt.connect()
   log('GATT connected')
   let open = true
   let rx: BluetoothRemoteGATTCharacteristic | undefined
