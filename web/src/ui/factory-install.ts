@@ -18,6 +18,27 @@ const trace: string[] = []
 let omitted = 0
 let traceStart = 0
 let logView: HTMLPreElement | undefined
+let selectLoader: ((unfiltered?: boolean) => Promise<void>) | null = null
+let selectingLoader = false
+let showAllLoaders = false
+
+async function chooseLoader() {
+  if (!selectLoader || selectingLoader) return
+  selectingLoader = true
+  try {
+    const selection = selectLoader(showAllLoaders)
+    changed()
+    await selection
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    log(`Loader selection: ${reason}`)
+    status = `${t('Choose the factory loader to continue')} · ${reason}`
+    showAllLoaders = true
+  } finally {
+    selectingLoader = false
+    changed()
+  }
+}
 
 function traceText() {
   const lines = trace.slice()
@@ -132,11 +153,20 @@ async function flash(selected: BluetoothDevice, image: Uint8Array, expected: str
     status = t('Transferring firmware')
     percent = 0
     changed()
+    let waitingForLoader = false
     await transferUfw(selected, image, (value, reconnecting) => {
-      status = t(reconnecting ? 'Reconnecting to factory loader' : 'Transferring firmware')
-      percent = Math.max(percent ?? 0, Math.min(99, Math.floor(value)))
+      status = t(reconnecting ? 'Choose the factory loader to continue' : 'Transferring firmware')
+      if (!reconnecting) {
+        if (waitingForLoader) percent = 0
+        percent = Math.max(percent ?? 0, Math.min(99, Math.floor(value)))
+      }
+      waitingForLoader = !!reconnecting
       changed()
-    }, log)
+    }, log, next => {
+      selectLoader = next
+      showAllLoaders = false
+      changed()
+    })
     log('Reading firmware version after restart')
     status = t('Verifying firmware after restart')
     changed()
@@ -190,6 +220,8 @@ export function factoryInstallSection() {
       device && target ? action(version === 'SMC-PAD_005' ? 'Install JAMboPAD' : 'Update JAMboPAD', target.image, target.version) : null,
       device && stock && version !== 'SMC-PAD_005' ? action('Restore Stock', stock, 'SMC-PAD_005') : null,
     ),
+    selectLoader ? h('button', { class: 'primary', disabled: selectingLoader, onclick: () => void chooseLoader() },
+      showAllLoaders ? 'CHOOSE LOADER FROM ALL BLUETOOTH DEVICES' : 'CONTINUE INSTALLATION') : null,
     logView ? h('button', { onclick: () => void copyTrace() }, 'COPY BLUETOOTH OTA LOG') : null,
     logView,
     percent === undefined ? null : h('progress', { max: 100, value: percent }),

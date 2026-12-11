@@ -20,6 +20,9 @@ export function setLang(l: Lang) {
 }
 
 const RU: Record<string, string> = {
+  'CONTINUE INSTALLATION': 'ПРОДОЛЖИТЬ УСТАНОВКУ',
+  'CHOOSE LOADER FROM ALL BLUETOOTH DEVICES': 'ВЫБРАТЬ ЗАГРУЗЧИК ИЗ ВСЕХ BLUETOOTH-УСТРОЙСТВ',
+  'Choose the factory loader to continue': 'Выберите заводской загрузчик для продолжения',
   'CHECK BLUETOOTH OTA (READ ONLY)': 'ПРОВЕРИТЬ BLUETOOTH OTA БЕЗ ЗАПИСИ',
   'COPY BLUETOOTH OTA LOG': 'КОПИРОВАТЬ ЖУРНАЛ BLUETOOTH OTA',
   'Bluetooth OTA log': 'Журнал Bluetooth OTA',

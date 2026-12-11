@@ -1,4 +1,5 @@
 import { connectRcsp } from './rcsp-gatt'
+import { loaderAdvertisement, sameController, type LoaderIdentity } from './rcsp-loader'
 import { isDiagnosticPacket, rcspTrace, type OtaLog } from './rcsp-trace'
 import { BluetoothDevice as Peer, OTAWrapper, OtaConfig, OtaLog as sdkLog } from './vendor/jieli/jl_ota_2.2.0_ota.esm.js'
 
@@ -7,15 +8,18 @@ import { BluetoothDevice as Peer, OTAWrapper, OtaConfig, OtaLog as sdkLog } from
 // would bypass the controller's bootloader selection and flow control.
 type Progress = (percent: number, reconnecting?: boolean) => void
 
-export function transferUfw(device: BluetoothDevice, image: Uint8Array, progress: Progress, log: OtaLog = () => {}) {
-  return runRcsp(device, { image, progress }, log)
+type ChooseLoader = (select: ((unfiltered?: boolean) => Promise<void>) | null) => void
+type Transfer = { image: Uint8Array; progress: Progress; chooseLoader: ChooseLoader }
+
+export async function transferUfw(device: BluetoothDevice, image: Uint8Array, progress: Progress, log: OtaLog, chooseLoader: ChooseLoader) {
+  await runRcsp(device, { image, progress, chooseLoader }, log)
 }
 
 export function diagnoseRcsp(device: BluetoothDevice, log: OtaLog) {
   return runRcsp(device, undefined, log)
 }
 
-async function runRcsp(device: BluetoothDevice, transfer: { image: Uint8Array; progress: Progress } | undefined, log: OtaLog) {
+async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, log: OtaLog) {
   const trace = rcspTrace(log)
   // Log the actual SDK authentication result, not challenge bytes or device identifiers.
   sdkLog?.setLogOption({ output: (_level, _module, _tag, message) => {
@@ -23,7 +27,8 @@ async function runRcsp(device: BluetoothDevice, transfer: { image: Uint8Array; p
     if (message.trim() === '认证失败') log('SDK authentication failed; SDK continues with target information')
     if (message.startsWith('升级异常闪退')) log('SDK caught an exception inside startOTA')
   } })
-  const peer = new Peer(device.id)
+  let peer = new Peer(device.id)
+  let validatingLoader = false
   const bytes = transfer?.image.slice()
   let channel: Awaited<ReturnType<typeof connectRcsp>> | undefined
   let active = true
@@ -33,13 +38,15 @@ async function runRcsp(device: BluetoothDevice, transfer: { image: Uint8Array; p
   const sdk = new OTAWrapper({
     isUseAuth: () => true,
     isInnerReconnect: () => false,
-    sanDevice: () => fail('Unexpected scan request'),
+    sanDevice: () => {}, // The SDK also calls this during successful cleanup.
     connectDevice: () => fail('Unexpected connection request'),
     disconnectDevice: () => channel?.close(),
     sendData: (recipient, data) => {
       if (!active) return
       if (!channel || recipient.deviceId !== peer.deviceId) return fail('RCSP peer disconnected')
-      if (!transfer && !isDiagnosticPacket(data)) return fail('Diagnostic blocked an unexpected outgoing packet')
+      if ((!transfer || validatingLoader) && !isDiagnosticPacket(data)) {
+        return fail('Read-only RCSP initialization blocked an unexpected outgoing packet')
+      }
       trace.send(data)
       void channel.send(data).catch(fail)
     },
@@ -47,34 +54,36 @@ async function runRcsp(device: BluetoothDevice, transfer: { image: Uint8Array; p
   const closeChannel = () => channel?.close()
   const timer = setTimeout(() => fail('Factory OTA timed out'), 8 * 60 * 1000)
   const pause = () => new Promise(resolve => setTimeout(resolve, 250))
-  async function attach() {
+  async function attach(selected = device) {
+    const candidate = new Peer(selected.id)
+    peer = candidate
     trace.reset()
     trace.stage('GATT connection and service discovery')
-    const next = await connectRcsp(device, packet => {
+    const next = await connectRcsp(selected, packet => {
       trace.receive(packet)
-      try { sdk.onReceiveData(peer, packet) } catch (error) { fail(error) }
+      try { sdk.onReceiveData(candidate, packet) } catch (error) { fail(error) }
     }, () => {
       channel = undefined
       log('GATT connection closed')
-      if (active) sdk.onConnectStateDisconnect(peer)
+      if (active) sdk.onConnectStateDisconnect(candidate)
     }, log)
     if (!active) { next.close(); throw new Error('Transfer ended') }
     channel = next
     trace.stage('SDK authentication and target information')
-    sdk.onConnectStateSuccess(peer)
+    sdk.onConnectStateSuccess(candidate)
     const deadline = Date.now() + 10000
     while (active && channel && Date.now() < deadline) {
-      if (await sdk.isRCSPInit(peer)) {
-        const info = sdk.getDeviceInfo?.(peer)
+      if (await sdk.isRCSPInit(candidate)) {
+        const info = sdk.getDeviceInfo?.(candidate)
         log(`RCSP initialized${info ? ` · bootloader needed=${info.isNeedBootLoader} · mandatory upgrade=${info.mandatoryUpgradeFlag} · send MTU=${info.sendMtu} · receive MTU=${info.receiveMtu}` : ''}`)
-        return
+        return info
       }
       await pause()
     }
     throw new Error('RCSP initialization failed')
   }
   async function run() {
-    await attach()
+    const initialInfo = await attach()
     if (!transfer || !bytes) {
       log('Read-only check complete. Update mode and firmware transfer were not requested.')
       return
@@ -93,22 +102,51 @@ async function runRcsp(device: BluetoothDevice, transfer: { image: Uint8Array; p
         },
         onExecuteDisconnectDevice() { log('SDK requested transport disconnect') },
         onRCSPInit(_, ok) { log(`SDK RCSP init callback: ${ok}`) },
-        onNeedReconnect: async (info, callback) => {
-          trace.stage(`waiting for OTA loader reconnect · new advertisement=${info?.isSupportNewReconnectADV ?? 'unknown'}`)
-          progress(0, true)
-          // Reuse the same browser grant. Never substitute a second paired pad.
-          const deadline = Date.now() + 30000
-          while (active && Date.now() < deadline) {
-            await pause()
-            if (channel) continue
-            try { await attach() } catch (error) { log(`Loader reconnect failed: ${error}`); closeChannel(); continue }
-            if (!active) return
-            log('Loader RCSP initialized; returning connection to SDK')
-            callback.onResult(peer.deviceId)
-            progress(0)
-            return
+        onNeedReconnect: (info, callback) => {
+          const identity: LoaderIdentity = {
+            ...info,
+            deviceBleMac: info.deviceBleMac ?? initialInfo?.bleAddr,
+            deviceSppMac: info.deviceSppMac ?? initialInfo?.edrAddr,
           }
-          if (active) reject(new Error('Could not reconnect to the same controller'))
+          const advertisement = loaderAdvertisement(identity)
+          trace.stage(`waiting for OTA loader selection · advertisement filter=${!!advertisement}`)
+          let selecting = false
+          transfer.chooseLoader(async (unfiltered = false) => {
+            if (!active || selecting) return
+            selecting = true
+            let attached = false
+            try {
+              const filter = unfiltered ? undefined : advertisement
+              const selected = await navigator.bluetooth.requestDevice(filter ? {
+                filters: [{ manufacturerData: [filter] }],
+                optionalServices: [0xae00],
+              } : { acceptAllDevices: true, optionalServices: [0xae00] })
+              if (!active) return
+              closeChannel()
+              validatingLoader = true
+              attached = true
+              const target = await attach(selected)
+              if (!active) return
+              if (target?.mandatoryUpgradeFlag !== 1) {
+                throw new Error('Selected device is not waiting in the OTA loader')
+              }
+              if (!filter && !sameController(device.id, selected.id, identity, target)) {
+                throw new Error('Selected loader does not match the original controller')
+              }
+              validatingLoader = false
+              transfer.chooseLoader(null)
+              trace.stage('Verified loader identity and mandatory OTA mode; resuming the existing transfer')
+              progress(0)
+              callback.onResult(peer.deviceId)
+            } catch (error) {
+              if (attached) closeChannel()
+              if (active) throw error
+            } finally {
+              validatingLoader = false
+              selecting = false
+            }
+          })
+          progress(0, true)
         },
         onReadData: (offset, size) => {
           if (firstRead) {
@@ -143,6 +181,7 @@ async function runRcsp(device: BluetoothDevice, transfer: { image: Uint8Array; p
   } finally {
     clearTimeout(timer)
     active = false
+    transfer?.chooseLoader(null)
     channel?.close()
     sdk.release()
     sdkLog?.setLogOption({ output() {} })
