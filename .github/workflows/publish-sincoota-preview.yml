@@ -43,6 +43,7 @@ jobs:
           npm run build
           grep -lF "GATT AE02 notification subscription timed out" dist/assets/*.js
           grep -lF "GATT reusing controller connection for RCSP" dist/assets/*.js
+          grep -lF "CONTINUE INSTALLATION" dist/assets/*.js
           cmp ../previous/factory005/app.bin dist/factory005/app.bin
           cmp ../previous/factory005/manifest.json dist/factory005/manifest.json
       - name: Verify the stable files and add the test route
