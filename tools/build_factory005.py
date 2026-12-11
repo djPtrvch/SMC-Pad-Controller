@@ -42,9 +42,13 @@ def main():
     rows = (bytes.fromhex("18 00 02 00 11 00 00 28") + service,
             bytes.fromhex("1b 00 02 00 12 00 03 28 1c 13 00") + char,
             bytes.fromhex("16 00 1c 03 13 00") + char,
-            bytes.fromhex("0a 00 0a 01 16 00 02 29 00 00"))
+            bytes.fromhex("0a 00 0a 01 14 00 02 29 00 00"))
     profile.write_text(text[:start] + "".join("    " + ", ".join(hex(b) for b in row)
                                               + ",\n" for row in rows) + text[end:])
+    # AUTO_READ_CCC in the JieLi stack looks at value handle + 1.
+    text = profile.read_text()
+    profile.write_text(replace(text, "ATT_CHARACTERISTIC_ae42_01_CLIENT_CONFIGURATION_HANDLE 0x0016",
+                               "ATT_CHARACTERISTIC_ae42_01_CLIENT_CONFIGURATION_HANDLE 0x0014"))
     ble = board / "ble_smcpad.c"
     text = replace(ble.read_text(), "ATT_CHARACTERISTIC_ae42_01_VALUE_HANDLE",
                    "ATT_CHARACTERISTIC_ae41_01_VALUE_HANDLE")
@@ -86,7 +90,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "app.bin").write_bytes(app)
     (args.output / "manifest.json").write_text(json.dumps({
-        "version": "0.8.0", "sha256": hashlib.sha256(app).hexdigest(),
+        "version": "0.8.1", "sha256": hashlib.sha256(app).hexdigest(),
         "md5": hashlib.md5(app, usedforsecurity=False).hexdigest(),
     }) + "\n")
 
