@@ -2,10 +2,10 @@ import { t } from '../i18n';
 // FIRST INSTALL: the open-smc-pad bootloader over the stock firmware, then the JAMboPAD firmware over DFU.
 import { midiAccess, midiSupported, usbSupported } from '../device';
 import { BOOT_PID, BOOT_VID } from '../dfu';
-import { InstallFiles } from '../sinco';
+import { InstallFiles, InstallManifest } from '../sinco';
 import { StockInstall } from '../stock-install';
 import { changed, run } from '../state';
-import { field, h } from './dom';
+import { download, field, h } from './dom';
 
 const st = {
   log: [] as string[],
@@ -18,19 +18,33 @@ const st = {
   usbError: '',
   copy: '',
   usbWatching: false,
+  exportFile: null as { name: string; json: string } | null,
 };
 
 const stock = new StockInstall(changed);
 
+async function getInstallFile(name: string) {
+  const response = await fetch(`install/${name}`, { cache: 'no-cache' });
+  if (!response.ok) throw new Error('the installer images are not in this build of the page');
+  return response;
+}
+
+type PublishedManifest = InstallManifest & { installerBytes: number; stageBytes: number };
+
+async function loadManifest(): Promise<PublishedManifest> {
+  const manifest = await (await getInstallFile('install.json')).json();
+  if (!Array.isArray(manifest.template) || typeof manifest.cfgTool !== 'string') {
+    throw new Error('the installer images are damaged');
+  }
+  return manifest;
+}
+
 async function loadFiles(): Promise<InstallFiles> {
-  const get = async (name: string) => {
-    const r = await fetch(`install/${name}`, { cache: 'no-cache' });
-    if (!r.ok) throw new Error('the installer images are not in this build of the page');
-    return r;
-  };
-  const manifest = await (await get('install.json')).json();
-  const installer = new Uint8Array(await (await get('installer.bin')).arrayBuffer());
-  const stage = new Uint8Array(await (await get('stage.bin')).arrayBuffer());
+  const [manifest, installer, stage] = await Promise.all([
+    loadManifest(),
+    getInstallFile('installer.bin').then(async (r) => new Uint8Array(await r.arrayBuffer())),
+    getInstallFile('stage.bin').then(async (r) => new Uint8Array(await r.arrayBuffer())),
+  ]);
   if (installer.length !== manifest.installerBytes || stage.length !== manifest.stageBytes) throw new Error('the installer images are damaged');
   return { manifest, installer, stage };
 }
@@ -167,7 +181,7 @@ async function copyLog() {
   changed();
 }
 
-async function go(action: 'scan' | 'check' | 'install') {
+async function go(action: 'scan' | 'check' | 'install' | 'export') {
   if (st.scanning || stock.busy || st.step === 1) return;
   st.log = [];
   st.copy = '';
@@ -185,7 +199,22 @@ async function go(action: 'scan' | 'check' | 'install') {
       }
     }
     if (action === 'scan') return;
-    await stock.run(action === 'install', loadFiles, say, (f) => { st.progress = f; changed(); });
+    const progress = (fraction: number) => { st.progress = fraction; changed(); };
+    if (action === 'export') {
+      st.exportFile = null;
+      say('Reading flash for diagnostics. Keep the pad connected and this page open.');
+      const report = await stock.exportDiagnostics(() => loadManifest().catch(() => {
+        say('Installer reference unavailable. The export will contain only data from the pad.');
+        return undefined;
+      }), say, progress);
+      st.exportFile = {
+        name: `JAMboPAD-${report.firmware}-diagnostics.json`,
+        json: JSON.stringify(report, null, 2),
+      };
+      say('Flash diagnostics are ready to download.');
+      return;
+    }
+    await stock.run(action === 'install', loadFiles, say, progress);
     if (action === 'install') {
       st.step = 1;
       say('Now switch the pad OFF and ON again. The installer replaces the stock firmware (a few seconds), then the SHIFT light blinks: the bootloader is waiting.');
@@ -200,7 +229,7 @@ export function installSection(writeFirmware: () => void): HTMLElement {
   return h('div', { class: 'stock-install' },
     h('h3', {}, 'FIRST INSTALL (STOCK FIRMWARE)'),
     h('p', { class: 'hint' }, 'Once per pad. Replaces the stock firmware with the open-smc-pad bootloader, then writes JAMboPAD. Pad charged or on USB power, do not unplug it while writing. CHECK reads the pad and writes nothing.'),
-    h('p', { class: 'hint' }, 'Connect one powered stock SMC-PAD with a USB-C data cable and scan the ports. If Chrome uses different names, pick the MIDI input and output from the pad, then run CHECK.'),
+    h('p', { class: 'hint' }, 'Connect one powered stock SMC-PAD with a USB-C data cable. CHECK tries to find the service ports using SINCO. You can also select both ports manually.'),
     h('div', { class: 'row' }, portPicker('input', 'MIDI input'), portPicker('output', 'MIDI output')),
     h('div', { class: 'row' },
       h('button', { disabled: busy || st.step === 1, onclick: () => run('scan', () => go('scan')) }, 'SCAN PORTS'),
@@ -216,7 +245,10 @@ export function installSection(writeFirmware: () => void): HTMLElement {
         },
       }, 'INSTALL') : null,
       h('button', { onclick: () => { void copyLog(); } }, 'COPY DIAGNOSTIC LOG'),
+      h('button', { disabled: busy || st.step === 1 || !midiSupported(), onclick: () => run('export', () => go('export')) }, 'EXPORT FLASH DIAGNOSTICS'),
+      st.exportFile ? h('button', { onclick: () => download(st.exportFile!.name, st.exportFile!.json) }, 'DOWNLOAD FLASH DIAGNOSTICS') : null,
     ),
+    h('p', { class: 'hint' }, 'A flash export only reads the pad. It may include factory identifiers and personal settings. Share the file privately.'),
     stock.busy && st.progress > 0 ? h('progress', { value: st.progress, max: 1 }) : null,
     h('pre', { class: 'log', tabindex: 0, 'aria-label': 'Diagnostic log' }, diagnostics()),
     st.copy ? h('p', { role: 'status' }, st.copy) : null,

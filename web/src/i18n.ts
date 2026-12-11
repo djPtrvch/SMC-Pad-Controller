@@ -64,8 +64,30 @@ const RU: Record<string, string> = {
   'Could not list authorized WebUSB devices.': 'Не удалось получить список USB-устройств, доступных этому сайту.',
   'Chrome lists only USB devices already authorized for this site. The stock pad can appear in MIDI without appearing here. WebUSB is used after the pad restarts into the bootloader.':
     'Chrome показывает здесь только USB-устройства, к которым сайту уже выдан доступ. Пэд с заводской прошивкой может быть виден в MIDI и отсутствовать в этом списке. WebUSB используется после перезапуска пэда в режиме загрузчика.',
-  'Connect one powered stock SMC-PAD with a USB-C data cable and scan the ports. If Chrome uses different names, pick the MIDI input and output from the pad, then run CHECK.':
-    'Подключите один включённый SMC-PAD с заводской прошивкой кабелем USB-C с передачей данных и нажмите НАЙТИ ПОРТЫ. Если Chrome показывает другие имена, выберите вход и выход MIDI пэда и нажмите ПРОВЕРКА.',
+  'Connect one powered stock SMC-PAD with a USB-C data cable. CHECK tries to find the service ports using SINCO. You can also select both ports manually.':
+    'Подключите один включённый SMC-PAD с заводской прошивкой кабелем USB-C с передачей данных. ПРОВЕРКА ищет служебные порты по SINCO. Оба порта также можно выбрать вручную.',
+  'EXPORT FLASH DIAGNOSTICS': 'СЧИТАТЬ ДАННЫЕ FLASH', 'DOWNLOAD FLASH DIAGNOSTICS': 'СКАЧАТЬ ДАННЫЕ FLASH',
+  'A flash export only reads the pad. It may include factory identifiers and personal settings. Share the file privately.':
+    'Экспорт только читает данные пэда. В файл могут попасть заводские идентификаторы и личные настройки. Передавайте файл приватно.',
+  'Looking for the stock pad using read-only SINCO queries…': 'Ищу заводской пэд запросами SINCO на чтение…',
+  'Several MIDI pairs answered SINCO. Connect one stock pad or select both ports manually.':
+    'SINCO ответил на нескольких парах MIDI-портов. Подключите один заводской пэд или выберите оба порта вручную.',
+  'No MIDI pair answered SINCO. Check the USB cable or select both ports manually.':
+    'Ни одна пара MIDI-портов не ответила на SINCO. Проверьте USB-кабель или выберите оба порта вручную.',
+  'Reading flash for diagnostics. Keep the pad connected and this page open.':
+    'Читаю flash для диагностики. Оставьте пэд подключённым, а эту страницу открытой.',
+  'Some flash reads failed. The export records the available regions and the gaps.':
+    'Некоторые участки flash не удалось прочитать. В файл включены доступные области и сведения о пропусках.',
+  'Flash diagnostics are ready to download.': 'Данные flash готовы к скачиванию.',
+  'Installer reference unavailable. The export will contain only data from the pad.':
+    'Шаблон установщика недоступен. В файл войдут только данные пэда.',
+  'This stock firmware version is unverified. Export diagnostics to help check compatibility.':
+    'Эта версия заводской прошивки не проверена. Считайте данные flash для проверки совместимости.',
+  'The installer range, staging header or image checksum is invalid.':
+    'Неверный диапазон установщика, заголовок staging или контрольная сумма образа.',
+  'The stock flash ranges do not match the layout verified for installation.':
+    'Диапазоны заводской flash не совпадают с проверенной разметкой для установки.',
+  'SINCO read is outside the 512 KiB flash.': 'Запрос SINCO выходит за пределы 512 КиБ flash.',
   'Chrome did not grant MIDI with SysEx.': 'Chrome не предоставил доступ к MIDI с SysEx.',
   'Diagnostic log copied.': 'Диагностический журнал скопирован.',
   'Could not copy automatically. Select and copy the log below.': 'Не удалось скопировать автоматически. Выделите и скопируйте журнал ниже.',

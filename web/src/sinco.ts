@@ -23,6 +23,8 @@ export function encCipher(buf: Uint8Array, off: number, size: number, key = 0xff
 }
 
 export const SECTOR = 0x1000;
+export const FLASH_SIZE = 0x80000;
+export const READ_CHUNK = 256;
 
 // sector 0 as the stock firmware reads it = physical XOR this (key 0xFFFF, restarting every 256 bytes)
 export function sector0Keystream(): Uint8Array {
@@ -32,8 +34,8 @@ export function sector0Keystream(): Uint8Array {
 }
 
 const xor = (a: Uint8Array, b: Uint8Array) => a.map((v, i) => v ^ b[i]);
-const u32 = (b: Uint8Array, o: number) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
-const u16 = (b: Uint8Array, o: number) => b[o] | (b[o + 1] << 8);
+export const u32 = (b: Uint8Array, o: number) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+export const u16 = (b: Uint8Array, o: number) => b[o] | (b[o + 1] << 8);
 const putU32 = (b: Uint8Array, o: number, v: number) => { b[o] = v & 255; b[o + 1] = (v >> 8) & 255; b[o + 2] = (v >> 16) & 255; b[o + 3] = (v >>> 24) & 255; };
 const eq = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i]);
 const ascii = (b: Uint8Array) => String.fromCharCode(...b);
@@ -164,9 +166,12 @@ export class SincoLink {
 
   // 0x23: type 0, addr u32, len u24 -> type, addr, len, data
   async read(addr: number, n: number): Promise<Uint8Array> {
+    if (!Number.isInteger(addr) || !Number.isInteger(n) || addr < 0 || n < 0 || addr + n > FLASH_SIZE) {
+      throw new Error('SINCO read is outside the 512 KiB flash.');
+    }
     const out = new Uint8Array(n);
     for (let done = 0; done < n;) {
-      const k = Math.min(256, n - done), a = addr + done;
+      const k = Math.min(READ_CHUNK, n - done), a = addr + done;
       let got: Uint8Array | null = null;
       for (let tries = 0; tries < 3 && !got; tries++) {
         const r = await this.request(0x23, Uint8Array.from([0, a & 255, (a >> 8) & 255, (a >> 16) & 255, a >>> 24, k & 255, k >> 8, 0]), 1000);
@@ -202,28 +207,105 @@ export class SincoLink {
   }
 }
 
+// Listen on all candidate inputs while sending the read-only identity query to one output.
+export async function probeStockInputs(inputs: MIDIInput[], output: MIDIOutput, ensureConnected: () => void) {
+  const found = new Set<MIDIInput>();
+  const onMessage = new Map(inputs.map((input) => [input, (event: MIDIMessageEvent) => {
+    const data = event.data;
+    if (!data || data[0] !== 0xf0 || data[data.length - 1] !== 0xf7) return;
+    const packet = parsePacket(sincoUnpack(data));
+    if (packet?.ok && packet.cmd === 0x11 && /^SMC-PAD_\d+$/.test(ascii(packet.body).split('\0', 1)[0])) found.add(input);
+  }]));
+  for (const [input, listener] of onMessage) input.addEventListener('midimessage', listener);
+  try {
+    await output.open();
+    ensureConnected();
+    output.send(sincoSysex(makePacket(0x11)));
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    ensureConnected();
+    return [...found];
+  } finally {
+    for (const [input, listener] of onMessage) input.removeEventListener('midimessage', listener);
+  }
+}
+
 // ------------------------------------------------------------------ the install
 
+export interface InstallManifest {
+  installDir: number;
+  stage: number;
+  stageEnd: number;
+  dest: number;
+  template: string[];
+  cfgTool: string;
+}
+
 export interface InstallFiles {
-  manifest: { installDir: number; stage: number; stageEnd: number; dest: number; template: string[]; cfgTool: string };
+  manifest: InstallManifest;
   installer: Uint8Array;
   stage: Uint8Array;
 }
 
-const hex = (s: string) => Uint8Array.from(s.match(/../g)!.map((x) => parseInt(x, 16)));
+export const fromHex = (value: string) => Uint8Array.from(value.match(/../g) ?? [], (byte) => parseInt(byte, 16));
 
-// The pad's own directory (read at DEST) must match the one the images were built from:
-// names, attributes and the special areas; offsets, sizes and CRCs of app.bin / cfg_tool.bin vary.
+export function directoryDifferences(dir: Uint8Array, template: string[]) {
+  return template.flatMap((entry, index) => {
+    const expected = fromHex(entry);
+    const actual = dir.subarray(index * 32, (index + 1) * 32);
+    const differentOffsets = [...expected.keys()].filter((offset) => actual[offset] !== expected[offset]);
+    const compatibilityOffsets = differentOffsets.filter((offset) => offset >= (index >= 3 ? 4 : 12));
+    return differentOffsets.length ? [{ index, actual, expected, differentOffsets, compatibilityOffsets }] : [];
+  });
+}
+
+// Offsets, sizes and CRCs of the first three file entries can vary on supported stock firmware.
 export function checkDirectory(dir: Uint8Array, template: string[]): string | null {
-  for (let i = 0; i < 9; i++) {
-    const got = dir.subarray(i * 32, i * 32 + 32), want = hex(template[i]);
-    const same = (from: number, to: number) => eq(got.subarray(from, to), want.subarray(from, to));
-    // entry: hdr_crc 0-1, data_crc 2-3, offset 4-7, size 8-11, attr 12, resvd 13, index 14-15, name+tag 16-31
-    if (!same(12, 32)) return `directory entry ${i} differs`;
-    if (i >= 5 && !same(4, 12)) return `directory entry ${i} differs`;       // BTIF, EXIF, USRFLASH, USRTRIM
-    if (i === 4 && !same(4, 8)) return 'the PRCT entry differs';
+  const mismatch = directoryDifferences(dir, template).find((entry) => entry.compatibilityOffsets.length);
+  return mismatch ? `directory entry ${mismatch.index} differs` : null;
+}
+
+const STOCK_DEST = 0x1000;
+const STOCK_PROTECTED_END = 0x26000;
+const STOCK_VM_END = 0x75000;
+const INSTALL_START = 0x41000;
+const STAGE_START = 0x43000;
+const STAGE_END = 0x4d000;
+
+function crc32(data: Uint8Array) {
+  let crc = 0xffffffff;
+  for (const byte of data) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
   }
-  return null;
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function checkInstallImages({ manifest: m, installer, stage }: InstallFiles) {
+  // Fixed limits from open-smc-pad v0.1.1 host/bootpkg.py and the matching installer.
+  const payloadOffset = u32(stage, 8), payloadSize = u32(stage, 12);
+  if (m.dest !== STOCK_DEST || m.installDir !== INSTALL_START || m.stage !== STAGE_START || m.stageEnd !== STAGE_END
+    || !installer.length || installer.length > STAGE_START - INSTALL_START || stage.length > STAGE_END - STAGE_START
+    || stage.length < SECTOR || u32(stage, 0) !== 0x49434d53 || u32(stage, 4) !== 1
+    || payloadOffset !== SECTOR || !payloadSize || payloadOffset + payloadSize !== stage.length
+    || u32(stage, 20) !== STOCK_DEST || u32(stage, 24) !== STOCK_PROTECTED_END
+    || u32(stage, 28) !== crc32(stage.subarray(0, 28)) || u32(stage, 16) !== crc32(stage.subarray(payloadOffset))
+    || m.template.length !== 9 || !m.template.every((e) => /^[0-9a-f]{64}$/i.test(e))
+    || !/^(?:[0-9a-f]{2})+$/i.test(m.cfgTool)) {
+    throw new Error('The installer range, staging header or image checksum is invalid.');
+  }
+}
+
+function checkStockRanges(dir: Uint8Array, cfgSize: number) {
+  const areaSize = u32(dir, 8);
+  const appOffset = u32(dir, 0x20 + 4), appSize = u32(dir, 0x20 + 8);
+  const cfgOffset = u32(dir, 0x40 + 4);
+  const vmStart = u32(dir, 0x60 + 4), vmSize = u32(dir, 0x60 + 8);
+  if (u32(dir, 4) !== 0x01e00120 || vmStart !== STOCK_PROTECTED_END || vmStart + vmSize !== STOCK_VM_END
+    || u32(dir, 0x80 + 4) !== 0 || u32(dir, 0x80 + 8) !== STOCK_PROTECTED_END
+    || areaSize > vmStart - STOCK_DEST || appOffset < dir.length || !appSize
+    || appOffset + appSize > cfgOffset || cfgOffset + cfgSize > areaSize) {
+    throw new Error('The stock flash ranges do not match the layout verified for installation.');
+  }
 }
 
 export type Say = (line: string) => void;
@@ -234,6 +316,8 @@ export async function installFromStock(link: SincoLink, files: InstallFiles, dry
   const name = await link.name();
   say(`stock firmware ${name}`);
   if (!name.startsWith('SMC-PAD')) throw new Error('not an SMC-PAD');
+  if (name !== 'SMC-PAD_004') throw new Error('This stock firmware version is unverified. Export diagnostics to help check compatibility.');
+  checkInstallImages(files);
 
   const K = sector0Keystream();
   const phys = xor(await link.read(0, SECTOR), K);
@@ -245,7 +329,8 @@ export async function installFromStock(link: SincoLink, files: InstallFiles, dry
   const bad = checkDirectory(dir, m.template);
   if (bad) throw new Error(`${bad}: this pad's firmware is not the one the installer was built for. Nothing was written.`);
   const cfgOff = u32(dir, 0x40 + 4), cfgSize = u32(dir, 0x40 + 8);
-  const expectedCfg = hex(m.cfgTool);
+  checkStockRanges(dir, cfgSize);
+  const expectedCfg = fromHex(m.cfgTool);
   if (cfgSize !== expectedCfg.length || m.dest + cfgOff + cfgSize > 0x80000) {
     throw new Error('cfg_tool.bin differs from the one the installer was built with. Nothing was written.');
   }
