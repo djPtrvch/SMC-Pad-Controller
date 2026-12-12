@@ -90,7 +90,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "app.bin").write_bytes(app)
     (args.output / "manifest.json").write_text(json.dumps({
-        "version": "0.8.2", "sha256": hashlib.sha256(app).hexdigest(),
+        "version": "0.8.3", "sha256": hashlib.sha256(app).hexdigest(),
         "md5": hashlib.md5(app, usedforsecurity=False).hexdigest(),
     }) + "\n")
 

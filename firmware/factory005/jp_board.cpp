@@ -3,7 +3,12 @@
 #include "bt_button.h"
 #include <stdlib.h>
 
+#ifdef __PI32V2__
 void operator delete(void *ptr) noexcept { free(ptr); }
+inline void *operator new(size_t, void *p) noexcept { return p; }
+#else
+#include <new>
+#endif
 
 extern "C" {
 void jp_send_midi(const uint8_t *, int);
@@ -12,7 +17,6 @@ void smcpad_hw_rgb_set(uint8_t, unsigned);
 uint8_t smcpad_hw_rgb_show();
 void smcpad_hw_button_leds(uint16_t);
 void smcpad_hw_km_frame(uint8_t *);
-extern uint8_t smcpad_led_of_button[];
 int syscfg_read(uint16_t, void *, uint16_t);
 int syscfg_write(uint16_t, void *, uint16_t);
 int ble_smcpad_set_enabled(uint8_t);
@@ -37,7 +41,7 @@ public:
     void padShow() override { dirty = !smcpad_hw_rgb_show(); }
     void buttonLed(int b, bool on) override {
         if (b == factory005::BluetoothButton) return;
-        const uint16_t mask = 1u << smcpad_led_of_button[b];
+        const uint16_t mask = 1u << b;
         lights = on ? lights | mask : lights & ~mask;
         publishLights();
     }
@@ -59,7 +63,6 @@ jp::Engine *engine;
 factory005::BluetoothPanel bluetoothPanel;
 }
 
-inline void *operator new(size_t, void *p) noexcept { return p; }
 extern "C" void jp_start(uint32_t now) {
     alignas(Board) static uint8_t hw[sizeof(Board)];
     alignas(jp::Engine) static uint8_t state[sizeof(jp::Engine)];

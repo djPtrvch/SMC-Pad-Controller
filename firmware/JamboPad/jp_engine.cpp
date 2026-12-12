@@ -673,7 +673,7 @@ uint32_t Engine::padColor(int pad) {
     int ctl = curLayer * PADS + pad;
     const Control &x = p.ctl[ctl];
     if (p.ledMode == LED_HOST) return rgbOverrideOn[pad] ? rgbOverride[pad] : paletteRgb(x.c, hostVal[ctl]);
-    if (pressed) return paletteRgb(x.b, 127);
+    if (pressed && (x.mode != MODE_TOGGLE || toggled[ctl])) return paletteRgb(x.b, 127);
     if (rgbOverrideOn[pad] && p.ledMode == LED_BOTH) return rgbOverride[pad];
     if (hostVal[ctl] > 0 && p.ledMode == LED_BOTH) return paletteRgb(x.c, hostVal[ctl]);
     if (toggled[ctl] && (p.ledMode == LED_LOCAL || !hostSeen[ctl])) return paletteRgb(x.b, 64);
@@ -698,8 +698,10 @@ void Engine::updateLeds() {
             }
         }
         else if (p.ledMode == LED_HOST) on = hostVal[ctl] > 0;
-        else if (p.ledMode == LED_LOCAL) on = btnDown[b] || toggled[ctl];
-        else on = btnDown[b] || hostVal[ctl] > 0 || (toggled[ctl] && !hostSeen[ctl]);
+        else if (x.mode == MODE_TOGGLE)
+            on = (hostVal[ctl] > 0 && p.ledMode == LED_BOTH) ||
+                 (toggled[ctl] && (p.ledMode == LED_LOCAL || !hostSeen[ctl]));
+        else on = btnDown[b] || (p.ledMode == LED_BOTH && hostVal[ctl] > 0);
         hal.buttonLed(b, on);
     }
 }

@@ -24,7 +24,138 @@ struct PanelHal : jp::Hal {
     void enterBootloader() override {}
 };
 
+namespace {
+// Fake the SDK boundary. The real SDK permutes the requested button mask once.
+uint16_t panelLights;
+uint32_t padLights[jp::PADS];
+uint8_t panelDevice[jp::DEVICE_BYTES], panelProfile[jp::PROFILE_BYTES];
+uint8_t radio;
+std::vector<uint8_t> panelMidi;
+}
+
+extern "C" {
+void jp_start(uint32_t);
+void jp_tick(uint32_t);
+void jp_pad(int, uint16_t, uint32_t);
+void jp_buttons(uint16_t, uint32_t);
+void jp_send_midi(const uint8_t *bytes, int count) { panelMidi.assign(bytes, bytes + count); }
+unsigned smcpad_hw_trs_write(const uint8_t *, unsigned count) { return count; }
+void smcpad_hw_rgb_set(uint8_t index, unsigned rgb) { padLights[index] = rgb; }
+uint8_t smcpad_hw_rgb_show() { return 1; }
+void smcpad_hw_button_leds(uint16_t lights) { panelLights = lights; }
+void smcpad_hw_km_frame(uint8_t *frame) { std::memset(frame, 0xff, 16); }
+int syscfg_read(uint16_t key, void *data, uint16_t count) {
+    if (key == jp::STORE_DEVICE && count == sizeof(panelDevice)) std::memcpy(data, panelDevice, count);
+    else if (key == jp::STORE_DEVICE + 1 && count == sizeof(panelProfile)) std::memcpy(data, panelProfile, count);
+    else return -1;
+    return count;
+}
+int syscfg_write(uint16_t, void *, uint16_t) { assert(false); return -1; }
+int ble_smcpad_set_enabled(uint8_t enabled) { radio = enabled; return 0; }
+uint8_t ble_smcpad_enabled() { return radio; }
+uint32_t ble_smcpad_connected() { return 1; }
+}
+
+static void checkPhysicalLights(jp::Side side, uint8_t mode, uint8_t type) {
+    jp::Device device;
+    jp::defaultDevice(device);
+    device.side = side;
+    jp::serializeDevice(device, panelDevice);
+    jp::Profile profile;
+    jp::defaultProfile(profile, side);
+    profile.startLayer = 0;
+    profile.layer[0].type = jp::LAYER_CUSTOM;
+    profile.ledMode = jp::LED_LOCAL;
+    profile.sens.atMode = jp::AT_OFF;
+    for (int pad = 0; pad < jp::PADS; ++pad)
+        profile.ctl[pad] = {type, 3, 72, mode, 0, 5, 0, 0};
+    for (int button = 0; button < jp::BUTTONS; ++button)
+        profile.ctl[jp::CTL_BUTTON0 + button] = {type, 3, 72, mode, 0, 0, 0, 0};
+    jp::serializeProfile(profile, panelProfile);
+
+    jp_start(0);
+    jp_buttons(0, 0);
+    constexpr uint16_t bluetooth = 1u << factory005::BluetoothButton;
+    assert(panelLights == bluetooth);
+    uint32_t now = 1;
+    auto checkMidi = [type](bool on) {
+        const uint8_t status = type == jp::MSG_CC ? 0xb3 : (on ? 0x93 : 0x83);
+        assert(panelMidi.size() == 3 && panelMidi[0] == status && panelMidi[1] == 72);
+        assert((panelMidi[2] > 0) == on);
+    };
+    for (int slot = 0; slot < jp::BUTTONS; ++slot) {
+        const int button = jp::buttonAt(side, slot);
+        assert(button == (side == jp::SIDE_LEFT ? jp::BUTTONS - 1 - slot : slot));
+        const uint16_t bit = 1u << button;
+        panelMidi.clear();
+        jp_buttons(bit, ++now);
+        jp_tick(now);
+        if (bit == bluetooth) {
+            assert(panelMidi.empty() && panelLights == bluetooth);
+            jp_buttons(0, ++now);
+            jp_tick(now);
+            continue;
+        }
+        checkMidi(true);
+        assert(panelLights == (bluetooth | bit));
+        panelMidi.clear();
+        jp_buttons(0, ++now);
+        jp_tick(now);
+        if (mode == jp::MODE_TOGGLE) {
+            assert(panelMidi.empty() && panelLights == (bluetooth | bit));
+            jp_buttons(bit, ++now);
+            jp_tick(now);
+            checkMidi(false);
+            assert(panelLights == bluetooth);
+            jp_buttons(0, ++now);
+            jp_tick(now);
+        } else {
+            checkMidi(false);
+            assert(panelLights == bluetooth);
+        }
+    }
+    for (int row = 0; row < 4; ++row) {
+        for (int col = 0; col < 4; ++col) {
+            const int pad = jp::padAt(side, row, col);
+            int r, c;
+            jp::padPosition(side, pad, r, c);
+            assert(r == row && c == col);
+            auto hit = [&] {
+                jp_pad(pad, 900, ++now);
+                now += 25;
+                jp_pad(pad, 900, now);
+                jp_tick(now);
+            };
+            auto release = [&] { jp_pad(pad, 0, ++now); jp_tick(now); };
+            auto onlyPad = [&](bool on) {
+                for (int i = 0; i < jp::PADS; ++i) assert((padLights[i] != 0) == (on && i == pad));
+            };
+            hit();
+            checkMidi(true);
+            onlyPad(true);
+            panelMidi.clear();
+            release();
+            if (mode == jp::MODE_TOGGLE) {
+                assert(panelMidi.empty());
+                onlyPad(true);
+                hit();
+                checkMidi(false);
+                onlyPad(false);
+                release();
+            } else {
+                checkMidi(false);
+                onlyPad(false);
+            }
+        }
+    }
+}
+
 int main() {
+    for (const jp::Side side : {jp::SIDE_RIGHT, jp::SIDE_LEFT})
+        for (const uint8_t mode : {jp::MODE_MOMENTARY, jp::MODE_TOGGLE})
+            for (const uint8_t type : {jp::MSG_NOTE, jp::MSG_CC})
+                checkPhysicalLights(side, mode, type);
+
     factory005::BluetoothPanel panel(100);
     assert(!panel.sampleDue(119));
     assert(panel.sampleDue(120));
