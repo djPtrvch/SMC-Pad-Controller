@@ -17,33 +17,26 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Download the deployed stable artifact
+      - name: Download the last deployed stable and preview files
         uses: actions/download-artifact@v4
         with:
           name: github-pages
-          run-id: 48821839767
+          run-id: 48983552795
           github-token: ${{ github.token }}
           path: stable
-      - name: Download the previously published legacy firmware assets
-        uses: actions/download-artifact@v4
-        with:
-          name: github-pages
-          run-id: 48888224078
-          github-token: ${{ github.token }}
-          path: preview
       - name: Download the tested factory 005 firmware
         uses: actions/download-artifact@v4
         with:
           name: factory005
-          run-id: 48983392213
+          run-id: 49007184731
           github-token: ${{ github.token }}
           path: factory005
       - name: Build only the web configurator with the published firmware
         run: |
           set -euo pipefail
           mkdir -p previous web/public
-          tar --extract --file=preview/artifact.tar --directory=previous
-          cp -a previous/{firmware,install} factory005 web/public/
+          tar --extract --file=stable/artifact.tar --directory=previous
+          cp -a previous/sincoota-005/{firmware,install} factory005 web/public/
           cd web
           npm ci
           npm test
@@ -53,14 +46,14 @@ jobs:
           grep -lF "CHOOSE BLUETOOTH LOADER" dist/assets/*.js
           grep -lF "Connecting to the previously authorized factory loader" dist/assets/*.js
           grep -lF "Choose the controller side" dist/assets/*.js
-          grep -lF "Two-level pad lighting" dist/assets/*.js
           grep -lF "FIND FACTORY 005 LOADER OVER BLUETOOTH" dist/assets/*.js
-          grep -lF "SEARCH FOR FACTORY LOADER AGAIN" dist/assets/*.js
           grep -lF "jambopad-factory" dist/assets/*.js
           grep -lF "Preparing and verifying the JAMboPAD image" dist/assets/*.js
           grep -lF "RECONNECT BLUETOOTH" dist/assets/*.js
           grep -lF "The right side already has a controller" dist/assets/*.js
-          grep -lF "Hold the physical Bluetooth button" dist/assets/*.js
+          grep -lF "Hold Bluetooth for one second" dist/assets/*.js
+          grep -lF "Select the Bluetooth loader to try again." dist/assets/*.js
+          grep -lF "palette-pair" dist/assets/*.js
           grep -lF "CONNECT USB" dist/assets/*.js
           grep -lF "Controller for firmware operations" dist/assets/*.js
           grep -lF "Engineering" dist/assets/*.js
@@ -68,13 +61,13 @@ jobs:
           grep -lF "RCSP found without a firmware version service" dist/assets/*.js
           cmp ../factory005/app.bin dist/factory005/app.bin
           cmp ../factory005/manifest.json dist/factory005/manifest.json
-          test "$(jq -r .version dist/factory005/manifest.json)" = 0.8.5
-          echo '9fddbd456dfce37c5d983e167394a9f81b0513be272848d2db3978a10826a791  dist/factory005/app.bin' | sha256sum --check
+          test "$(jq -r .version dist/factory005/manifest.json)" = 0.8.6
+          echo '1b85278f7d9921bf880df03b77764aefae850b30358e081a2b2dbd21650fafd9  dist/factory005/app.bin' | sha256sum --check
       - name: Verify the stable files and add the test route
         run: |
           set -euo pipefail
           mkdir published
-          tar --extract --file=stable/artifact.tar --directory=published
+          rsync -a --exclude=/sincoota-005/ previous/ published/
           test -f published/index.html
           test ! -e published/sincoota-005
           while IFS= read -r -d '' file; do
