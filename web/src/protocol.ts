@@ -16,6 +16,7 @@ export const MSG_TYPES = ['OFF', 'NOTE', 'CC', 'PC'] as const;
 export const MSG_ACTION = 4;
 export const ACTIONS = ['PAD BANK', 'OCTAVE UP', 'OCTAVE DOWN', 'KEY NOTE', 'BLUETOOTH', 'PROFILE (ALL SETTINGS)', 'SCALE', 'KEYBOARD', 'SEQUENCER', 'MUTE', 'TRACKS'] as const;
 export const ACT_LAYER = 0, ACT_ROOT = 3, ACT_BLUETOOTH = 4, ACT_PROFILE = 5, ACT_SCALE = 6;
+export const ACT_KEYS = 7, ACT_SEQ = 8, ACT_MUTE = 9, ACT_TRACKS = 10;
 export const LAYER_TYPES = ['OFF', 'CUSTOM', 'KEYS'] as const;   // a layer is a pad bank in the interface
 export const LAYER_OFF = 0, LAYER_CUSTOM = 1, LAYER_KEYS = 2;
 export const KEYS_LAYOUTS = ['CHROMATIC', 'IN KEY'] as const;
@@ -155,7 +156,7 @@ export function sanitize(p: Profile): void {
       }
       const bank = x.type === MSG_ACTION && x.number === 0;
       if (bank && !x.d) x.mode = 1;
-      x.d = +bank;
+      x.d = x.type === MSG_ACTION ? +bank : x.d & 14;
       x.b = x.c = 0;
     } else {
       if (x.type > 3) x.type = 0;

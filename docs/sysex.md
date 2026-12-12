@@ -15,7 +15,7 @@ Implementations: firmware/JamboPad/jp_engine.cpp, web/src/protocol.ts.
 | 05 | SELECT | p | status, p — saved at once |
 | 06 | SET_SIDE | 0 RIGHT, 1 LEFT | status, side — saved at once; profiles stay (FACTORY_RESET rebuilds them for the side) |
 | 07 | MONITOR | 0/1 | status — events 60 and 61 while on |
-| 08 | SET_RGB | pad, r, g, b (0..127) | none — the pad shows this colour (LED modes HOST, BOTH); pad 127 clears all |
+| 08 | SET_RGB | pad, r, g, b (0..127) | none — direct feedback RGB; 0.8.7 honours the pad’s feedback colour being OFF; pad 127 clears all |
 | 09 | BOOTLOADER | — | status, then the device restarts into DFU (USB 1209:0002) |
 | 0A | FACTORY_RESET | — | status — 4 default profiles for the side, profile 1 active |
 | 0B | IDENTIFY | 0/1 | status — while on, controls send event 62 instead of MIDI |
@@ -136,3 +136,15 @@ Firmware is written over USB only (the bootloader is USB DFU).
 У действия Bank байт `d = 1` отмечает сохранённый выбор Momentary/Toggle.
 Старые назначения Bank с `d = 0` читаются как Toggle, поскольку 0.8.5
 переключала банк с фиксацией. Каналы и CC из сохранённых профилей не меняются.
+
+
+### 0.8.7
+
+Без снимка `13` специальные режимы отправляют MIDI-назначения всех 16
+пэдов. Mute и Tracks оставляют пэды тёмными до получения данных. После
+снимка пэды отсутствующих дорожек полностью выключены и не отправляют MIDI.
+
+У обычных кнопок байт `d` использует бит 1 для включения светодиода в покое,
+бит 2 для отключения при нажатии и бит 3 для отключения при обратной связи.
+Нулевой байт сохраняет поведение прежних профилей. Светодиоды кнопок
+одноцветные. Действия подсвечиваются автоматически.

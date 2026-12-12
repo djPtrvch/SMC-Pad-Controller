@@ -22,6 +22,7 @@ export function setLang(l: Lang) {
 const RU: Record<string, string> = {
   ADVANCED: 'ДОПОЛНИТЕЛЬНО', Dim: 'Тусклый', Bright: 'Яркий',
   KEYBOARD: 'КЛАВИАТУРА', SEQUENCER: 'СЕКВЕНСОР', MUTE: 'МЬЮТ', TRACKS: 'ДОРОЖКИ',
+  'Button LED': 'Светодиод кнопки',
   'No color': 'Без цвета',
   'Choose an action': 'Выберите действие',
   'Waiting for the Bluetooth loader': 'Ожидание Bluetooth-загрузчика',

@@ -99,7 +99,10 @@ void Engine::prepareProfileChange(const Profile *next) {
         if (btnSent[b]) controlRelease(CTL_BUTTON0 + b);
         btnSent[b] = false;
     }
-    if (!next) modeDepth = 0;
+    if (!next) {
+        memset(rgbOverrideOn, 0, sizeof rgbOverrideOn);
+        modeDepth = 0;
+    }
     else for (int i = modeDepth - 1; i >= 0; --i) {
         const int c = CTL_BUTTON0 + modeButtons[i];
         if (memcmp(&p.ctl[c], &next->ctl[c], sizeof(Control)) != 0)
@@ -198,7 +201,7 @@ static uint8_t specialChannel(uint8_t mode) {
 
 void Engine::specialPad(int pad, uint32_t now) {
     const int slot = gridSlot(pad);
-    if (padMode != ACT_SEQ && slot >= tracks) return;
+    if (padMode != ACT_SEQ && projectPort != PORTS && slot >= tracks) return;
     if (padMode == ACT_SEQ) {
         const int first = padAt((Side)dev.side, 3, 0);
         if (slot != 0 && padState[first] == PAD_HELD && menuPad[first]) {
@@ -892,7 +895,7 @@ uint32_t Engine::padColor(int pad) {
     const Control &x = p.ctl[ctl];
     uint8_t value = hostVal[ctl];
     if (pressed && (x.mode != MODE_TOGGLE || toggled[ctl])) return paletteRgb(x.b, 127);
-    if (rgbOverrideOn[pad]) return rgbOverride[pad];
+    if (rgbOverrideOn[pad]) return (x.c & 15) ? rgbOverride[pad] : 0;
     if (value > 0) return paletteRgb(x.c, value);
     if (toggled[ctl]) return paletteRgb(x.b, 64);
     return paletteRgb(x.a, 32);
@@ -917,9 +920,13 @@ void Engine::updateLeds() {
                 default: on = btnDown[b]; break;    // ROOT, SCALE, OCTAVE: while held
             }
         }
-        else if (x.mode == MODE_TOGGLE)
-            on = toggled[ctl] || hostVal[ctl] > 0;
-        else on = btnDown[b] || hostVal[ctl] > 0;
+        else if (btnDown[b] && (x.mode != MODE_TOGGLE || toggled[ctl]))
+            on = !(x.d & 4);
+        else if (hostVal[ctl] > 0)
+            on = !(x.d & 8);
+        else if (toggled[ctl])
+            on = !(x.d & 4);
+        else on = x.d & 2;
         hal.buttonLed(b, on);
     }
 }

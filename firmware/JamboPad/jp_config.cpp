@@ -190,7 +190,7 @@ void sanitize(Profile &p) {
             }
             const bool bank = x.type == MSG_ACTION && x.number == ACT_LAYER;
             if (bank && !x.d) x.mode = MODE_TOGGLE;  // 0.8.5 Bank was always latched
-            x.d = bank;
+            x.d = x.type == MSG_ACTION ? (uint8_t)bank : x.d & 14;
             x.b = x.c = 0;
         } else {
             if (x.type > MSG_PC) x.type = MSG_OFF;

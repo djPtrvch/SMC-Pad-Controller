@@ -854,12 +854,146 @@ static void testProjectPadModes(Side side) {
     CHECK(hal.rgb[first] == 0 && hal.rgb[second] == 0);
     hal.out.clear();
     hit(e, first, 900, now);
-    CHECK(hal.out.empty());
+    CHECK(hal.out.size() == 2 && hal.out.front() == std::vector<uint8_t>({0x95, 36, 127}));
 
     Engine restarted(hal);
     restarted.begin(now);
     CHECK(restarted.activeProfile().ctl[CTL_KNOB0].channel == 10);
     CHECK(restarted.activeProfile().ctl[first].a == 34);
+}
+
+static void testSavedPadActions(Side side) {
+    for (const uint8_t action : {ACT_LAYER, ACT_KEYS, ACT_SEQ, ACT_MUTE, ACT_TRACKS}) {
+        for (const uint8_t mode : {MODE_MOMENTARY, MODE_TOGGLE}) {
+            MockHal hal;
+            Device dev;
+            defaultDevice(dev);
+            dev.side = side;
+            uint8_t data[DEVICE_BYTES];
+            serializeDevice(dev, data);
+            hal.store[STORE_DEVICE].assign(data, data + DEVICE_BYTES);
+            Engine e(hal);
+            e.begin(0);
+            uint32_t now = 0;
+            const int pad = padAt(side, 3, 0);
+            Profile p = e.activeProfile();
+            p.layer[0].type = p.layer[1].type = LAYER_CUSTOM;
+            p.ctl[pad] = {MSG_NOTE, 7, 79, MODE_MOMENTARY, 34, 33, 33, 0};
+            p.ctl[PADS + pad] = {MSG_NOTE, 8, 80, MODE_MOMENTARY, 35, 33, 33, 0};
+            p.ctl[CTL_BUTTON0 + 3] = {MSG_ACTION, 0, action, mode, 1, 0, 0, 1};
+            const auto verify = [&](Engine &engine) {
+                const auto &x = engine.activeProfile().ctl[CTL_BUTTON0 + 3];
+                CHECK(x.type == MSG_ACTION && x.number == action && x.mode == mode);
+                engine.buttonEvent(3, true, ++now);
+                engine.tick(now);
+                CHECK(hal.led[3]);
+                if (action == ACT_KEYS) CHECK(hal.rgb[pad] == 0xffffff);
+                else if (action == ACT_LAYER) CHECK(hal.rgb[pad] == 0xff4000);
+                else CHECK(hal.rgb[pad] == 0);
+                // Saving an unrelated live edit must preserve the active mode.
+                Profile changed = engine.activeProfile();
+                changed.ctl[CTL_KNOB0].number ^= 1;
+                setProfile(engine, 0, changed);
+                feed(engine, sysex(CMD_SAVE, {}));
+                if (mode == MODE_TOGGLE) engine.buttonEvent(3, false, ++now);
+                hal.out.clear();
+                hit(engine, pad, 900, now);
+                const int ch = action == ACT_LAYER ? 8 : action == ACT_KEYS ?
+                    engine.activeProfile().layer[0].channel : action == ACT_SEQ ? 1 : action == ACT_MUTE ? 4 : 5;
+                const int note = action == ACT_LAYER ? 80 : action == ACT_KEYS ? 48 : 36;
+                CHECK(hal.out.size() == 2 && hal.out.front()[0] == (0x90 | ch) && hal.out.front()[1] == note);
+                engine.buttonEvent(3, mode == MODE_TOGGLE, ++now);
+                if (mode == MODE_TOGGLE) engine.buttonEvent(3, false, ++now);
+                engine.tick(now);
+                CHECK(!hal.led[3] && hal.rgb[pad] == 0xff0000);
+                hal.out.clear();
+                hit(engine, pad, 900, now);
+                CHECK(hal.out.size() == 2 && hal.out.front()[0] == 0x97 && hal.out.front()[1] == 79);
+            };
+            setProfile(e, 0, p);
+            verify(e);
+            Engine restarted(hal);
+            restarted.begin(now);
+            verify(restarted);
+        }
+    }
+}
+
+static void testOffLeds(Side side) {
+    MockHal hal;
+    Device dev;
+    defaultDevice(dev);
+    dev.side = side;
+    uint8_t data[DEVICE_BYTES];
+    serializeDevice(dev, data);
+    hal.store[STORE_DEVICE].assign(data, data + DEVICE_BYTES);
+    Engine e(hal);
+    e.begin(0);
+    uint32_t now = 0;
+    Profile p = e.activeProfile();
+    p.layer[0].type = LAYER_CUSTOM;
+    for (int pad = 0; pad < PADS; ++pad)
+        p.ctl[pad] = {MSG_NOTE, 6, (uint8_t)(36 + pad), MODE_MOMENTARY, 0, 0, 0, 0};
+    for (int b = 1; b < BUTTONS; ++b)
+        p.ctl[CTL_BUTTON0 + b] = {MSG_CC, 6, (uint8_t)b, MODE_MOMENTARY, 0, 0, 0, 12};
+
+    const auto verify = [&](Engine &engine) {
+        engine.tick(++now);
+        for (int pad = 0; pad < PADS; ++pad) {
+            const uint8_t note = 36 + pad;
+            CHECK(hal.rgb[pad] == 0);
+            feed(engine, {0x96, note, 127}, Engine::PORT_BLE_MIDI);
+            engine.tick(++now);
+            CHECK(hal.rgb[pad] == 0);
+            feed(engine, sysex(CMD_SET_RGB, {(uint8_t)pad, 127, 127, 127}));
+            engine.tick(++now);
+            CHECK(hal.rgb[pad] == 0);
+            engine.padSample(pad, 900, now);
+            now += 20;
+            engine.padSample(pad, 900, now);
+            engine.tick(now);
+            CHECK(hal.rgb[pad] == 0);
+            engine.padSample(pad, 0, ++now);
+            feed(engine, {0x86, note, 0});
+        }
+        feed(engine, sysex(CMD_SET_RGB, {127, 0, 0, 0}));
+        for (int b = 1; b < BUTTONS; ++b) {
+            CHECK(!hal.led[b]);
+            engine.buttonEvent(b, true, ++now);
+            engine.tick(now);
+            CHECK(!hal.led[b]);
+            engine.buttonEvent(b, false, ++now);
+            feed(engine, {0xb6, (uint8_t)b, 127}, Engine::PORT_BLE_MIDI);
+            engine.tick(++now);
+            CHECK(!hal.led[b]);
+            feed(engine, {0xb6, (uint8_t)b, 0});
+        }
+    };
+
+    setProfile(e, 0, p);
+    verify(e);
+    feed(e, sysex(CMD_SAVE, {}));
+    Engine restarted(hal);
+    restarted.begin(now);
+    verify(restarted);
+
+    // Feedback can light a pad again when that state has a colour.
+    p.ctl[0].c = 33;
+    setProfile(restarted, 0, p);
+    feed(restarted, sysex(CMD_SET_RGB, {0, 127, 0, 0}));
+    restarted.tick(++now);
+    CHECK(hal.rgb[0] == 0xff0000);
+    restarted.padSample(0, 900, now);
+    now += 20;
+    restarted.padSample(0, 900, now);
+    restarted.tick(now);
+    CHECK(hal.rgb[0] == 0);
+    restarted.padSample(0, 0, ++now);
+    restarted.tick(now);
+    CHECK(hal.rgb[0] == 0xff0000);
+    feed(restarted, sysex(CMD_SET_RGB, {127, 0, 0, 0}));
+    restarted.tick(++now);
+    CHECK(hal.rgb[0] == 0);
 }
 
 int main(int argc, char **argv) {
@@ -883,6 +1017,10 @@ int main(int argc, char **argv) {
     testLayersAndKeys();
     testProjectPadModes(SIDE_LEFT);
     testProjectPadModes(SIDE_RIGHT);
+    testSavedPadActions(SIDE_LEFT);
+    testSavedPadActions(SIDE_RIGHT);
+    testOffLeds(SIDE_LEFT);
+    testOffLeds(SIDE_RIGHT);
     testFollowHostOff();
     testRootPick();
     testBluetoothAndProfileButtons();

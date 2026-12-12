@@ -1,10 +1,11 @@
 // LAYOUT: both units as they sit side by side (the left one turned by 180°), pad layers,
 // and the editors of a control, a layer and the KEYS scale.
 import {
-  ACTIONS, ACT_ROOT, ACT_SCALE, BUTTONS, BUTTON_MODES, BUTTON_NAMES, CTL_BUTTON0, CTL_KNOB0, KEYS_LAYOUTS, KNOB_MODES, LAYERS, LAYER_CUSTOM, LAYER_KEYS, LAYER_OFF,
+  ACTIONS, ACT_KEYS, ACT_LAYER, ACT_MUTE, ACT_ROOT, ACT_SCALE, ACT_SEQ, ACT_TRACKS, BUTTONS, BUTTON_MODES, BUTTON_NAMES, CTL_BUTTON0, CTL_KNOB0, KEYS_LAYOUTS, KNOB_MODES, LAYERS, LAYER_CUSTOM, LAYER_KEYS, LAYER_OFF,
   LAYER_TYPES, MSG_ACTION, MSG_TYPES, NOTE_NAMES, PADS, PALETTE_NAMES, Profile, SCALES, Side, cssColor, isButton, isKnob,
   isPad, keysNote, knobPosition, noteName, padAt, padPosition, paletteRgb,
 } from '../protocol';
+import { isPickerPreview, padPreview, specialPadPreview } from '../pad-preview';
 import { t } from '../i18n';
 import { Unit, app, changed, profileEdited, profileOf, run } from '../state';
 import { field, h, num, segmented, select, toggle } from './dom';
@@ -56,6 +57,11 @@ function supportsModes(u: Unit) {
   return !u.hello || !!match && Number(match[1]) >= 6 || !!u.sim;
 }
 
+function previewOf(u: Unit) {
+  const selected = app.selected?.side === u.side ? app.selected.ctl : undefined;
+  return padPreview(profileOf(u), u.layer, selected !== undefined && !factoryBluetoothKey(u, selected) ? selected : undefined);
+}
+
 function factoryBluetoothKey(u: Unit, ctl: number) {
   const version = u.hello?.fw.match(/^0\.8\.(\d+)$/);
   return ctl === CTL_BUTTON0 && !!version && Number(version[1]) >= 2;
@@ -71,7 +77,7 @@ function s<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, s
 
 function drawUnit(svg: SVGSVGElement, u: Unit, ox: number, onTap: (u: Unit, ctl: number) => void) {
   const p = profileOf(u);
-  const L = u.layer;
+  const { bank: L, action, keyboard } = previewOf(u);
   const layer = p.layer[L];
   const now = performance.now();
   const root = s('g', { transform: `translate(${ox} 0)` });
@@ -85,9 +91,6 @@ function drawUnit(svg: SVGSVGElement, u: Unit, ox: number, onTap: (u: Unit, ctl:
     void r;
   };
   const ks = keysState(p);
-  // a KEY NOTE or SCALE button selected: the pads as they look while it is held
-  const selX = app.selected && app.selected.side === u.side && isButton(app.selected.ctl) ? p.ctl[app.selected.ctl] : null;
-  const pick = selX && selX.type === MSG_ACTION && (selX.number === ACT_ROOT || selX.number === ACT_SCALE) ? selX.number : -1;
   for (let pad = 0; pad < PADS; pad++) {
     const r = rectOf(u.side, 'pad', pad);
     const ctl = L * PADS + pad;
@@ -96,19 +99,23 @@ function drawUnit(svg: SVGSVGElement, u: Unit, ox: number, onTap: (u: Unit, ctl:
       let color = 0, level = 0, t1 = '', t2 = '';
       const [pr, pc] = padPosition(u.side, pad);
       const slot = (3 - pr) * 4 + pc;                  // from the bottom-left, as the unit sits
-      if (pick === ACT_ROOT) {
+      const special = specialPadPreview(action, slot);
+      if (action === ACT_ROOT) {
         if (slot < 12) {
           const cur = slot === ks.root;
           color = cur ? 5 : ks.mask & (1 << ((slot + 12 - ks.root) % 12)) ? 1 : 0; level = 127;
           t1 = NOTE_NAMES[slot]; t2 = cur ? 'key note' : '';
         }
-      } else if (pick === ACT_SCALE) {
+      } else if (action === ACT_SCALE) {
         if (slot < SCALES.length) {
           const cur = SCALES[slot].mask === ks.mask;
           color = cur ? 5 : 9; level = cur ? 127 : 24;
           t1 = SCALES[slot].short; t2 = cur ? 'current' : '';
         }
-      } else if (layer.type === LAYER_KEYS) {
+      } else if (special) {
+        t1 = special.label;
+        t2 = `ch ${special.channel}`;
+      } else if (keyboard) {
         const [row, col] = padPosition(u.side, pad);
         const { note, kind } = keysNote(layer, ks.root, ks.mask, ks.octave, row, col);
         if (note >= 0) {
@@ -132,7 +139,7 @@ function drawUnit(svg: SVGSVGElement, u: Unit, ox: number, onTap: (u: Unit, ctl:
       const ink = lum > 140 ? ' ink-dark' : '';
       g.append(s('text', { x: r.x + r.w / 2, y: r.y + r.h / 2 - 4, class: 't1 on-pad' + ink }, t1));
       g.append(s('text', { x: r.x + r.w / 2, y: r.y + r.h / 2 + 18, class: 't2 on-pad' + ink }, t2));
-      if (pick < 0 && layer.type !== LAYER_KEYS && p.ctl[ctl].type) {
+      if (!isPickerPreview(action) && !special && !keyboard && (p.ctl[ctl].c & 15)) {
         g.append(s('rect', { x: r.x + 8, y: r.y + r.h - 14, width: 22, height: 6, rx: 3, fill: cssColor(paletteRgb(p.ctl[ctl].c, 127)) }));
       }
     });
@@ -142,7 +149,7 @@ function drawUnit(svg: SVGSVGElement, u: Unit, ox: number, onTap: (u: Unit, ctl:
     const ctl = CTL_BUTTON0 + b;
     const x = p.ctl[ctl];
     const bluetooth = factoryBluetoothKey(u, ctl);
-    const lit = !bluetooth && x.type === MSG_ACTION && x.number === 0 && x.a === L;
+    const lit = !bluetooth && (x.type === MSG_ACTION ? x.number === ACT_LAYER && x.a === L : !!(x.d & 2));
     mk(ctl, r, (g, flash) => {
       g.append(s('rect', { x: r.x - 9, y: r.y - 3, width: r.w + 18, height: r.h + 6, class: 'hit' }));   // a bigger target for a finger
       g.append(s('rect', { x: r.x, y: r.y, width: r.w, height: r.h, rx: 6, class: 'btn' + (flash ? ' flash' : '') + (lit ? ' lit' : '') }));
@@ -174,11 +181,10 @@ function shownUnits(): Unit[] {
 function unitCard(u: Unit): HTMLElement {
   const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'unit' });
   drawUnit(svg, u, 0, (uu, ctl) => {
+    const { action } = previewOf(uu);
+    if (isPad(ctl) && (specialPadPreview(action, 0) || action === ACT_KEYS || isPickerPreview(action))) return;
     app.selected = { side: uu.side, ctl };
     app.cur = uu.side;
-    // a button that opens a bank: the drawing shows that bank
-    const x = profileOf(uu).ctl[ctl];
-    if (!factoryBluetoothKey(uu, ctl) && isButton(ctl) && x.type === MSG_ACTION && x.number === 0) showBank(uu, x.a);
     changed();
   });
   return h('div', { class: 'unit-card' + (app.cur === u.side ? ' cur' : '') }, bankLine(u), svg);
@@ -218,11 +224,11 @@ function controlEditor(u: Unit, ctl: number): HTMLElement {
   const kids: (Node | null)[] = [
     field('MESSAGE', segmented(types, typeIndex, (v) => edit(() => {
       x.type = knob ? (v ? 2 : 0) : v;
-      if (x.type === MSG_ACTION) { x.number = 0; x.d = 1; x.a = freeBank(p); prepareBank(p, x.a, u.side, profileOf(app.units[1 - u.side])); showBank(u, x.a); }
+      if (x.type === MSG_ACTION) { x.number = 0; x.d = 1; x.a = freeBank(p); prepareBank(p, x.a, u.side, profileOf(app.units[1 - u.side])); }
     }))),
   ];
   if (x.type === MSG_ACTION) {
-    const actions = [0, 7, 6, 3, 1, 2, 8, 9, 10].filter(v => supportsModes(u) || v < 7);
+    const actions = [ACT_LAYER, ACT_KEYS, ACT_SCALE, ACT_ROOT, 1, 2, ACT_SEQ, ACT_MUTE, ACT_TRACKS].filter(v => supportsModes(u) || v < ACT_KEYS);
     if (!actions.includes(x.number)) actions.unshift(-1);
     kids.push(field('ACTION', select(actions.map(v => v < 0 ? 'Choose an action' : ACTIONS[v]), actions.indexOf(x.number), (index) => edit(() => {
       const v = actions[index];
@@ -230,14 +236,13 @@ function controlEditor(u: Unit, ctl: number): HTMLElement {
       x.number = v;
       x.d = +(v === 0);
       x.a = v === 0 ? freeBank(p) : 0;
-      if (v === 0) { prepareBank(p, x.a, u.side, profileOf(app.units[1 - u.side])); showBank(u, x.a); }
+      if (v === 0) { prepareBank(p, x.a, u.side, profileOf(app.units[1 - u.side])); }
     }))));
     if (supportsModes(u) && x.number !== 1 && x.number !== 2 && x.number !== 4 && x.number !== 5)
       kids.push(field('MODE', segmented(BUTTON_MODES, x.mode, (v) => edit(() => { x.mode = v; }))));
     if (x.number === 0) kids.push(field('BANK', select(Array.from({ length: LAYERS }, (_, i) => String(i + 1)), x.a, (v) => edit(() => {
       x.a = v;
       prepareBank(p, v, u.side, profileOf(app.units[1 - u.side]));
-      showBank(u, v);
     }))));
   } else if (x.type) {
     kids.push(field('CHANNEL', channelSelect(x.channel, (v) => edit(() => { x.channel = v; }))));
@@ -251,6 +256,13 @@ function controlEditor(u: Unit, ctl: number): HTMLElement {
     } else {
       kids.push(field('MODE', segmented(BUTTON_MODES, x.mode, (v) => edit(() => { x.mode = v; }))));
     }
+  }
+  if (button && x.type !== MSG_ACTION && (!u.hello || u.sim || Number(u.hello.fw.split('.')[2]) >= 7)) {
+    const lamps = [['IDLE COLOR', 2, false], ['PRESSED COLOR', 4, true], ['HOST COLOR', 8, true]] as const;
+    kids.push(...lamps.map(([label, flag, inverted]) => field(label,
+      select(['No color', 'Button LED'], Number(Boolean(x.d & flag) !== inverted), v => edit(() => {
+        x.d = (x.d & ~flag) | (Boolean(v) !== inverted ? flag : 0);
+      })))));
   }
   if (pad) {
     const extended = supportsModes(u);
@@ -324,7 +336,7 @@ function bankButtons(p: Profile, L: number): number[] {
 
 function layerEditor(u: Unit, keyboard = false): HTMLElement {
   const p = profileOf(u);
-  const L = keyboard ? Math.max(0, p.layer.findIndex(l => l.type === LAYER_KEYS)) : u.layer;
+  const { bank: L } = previewOf(u);
   const l = p.layer[L];
   const edit = (fn: () => void) => { fn(); profileEdited(u); };
   const pickers = bankButtons(p, L).map((b) => BUTTON_NAMES[b]);
@@ -352,16 +364,10 @@ function layerEditor(u: Unit, keyboard = false): HTMLElement {
   return h('div', { class: 'editor' }, h('div', { class: 'title' }, keyboard ? 'KEYBOARD' : `BANK ${L + 1}`), ...kids);
 }
 
-function showBank(u: Unit, L: number) {
-  u.layer = L;
-  if (u.dev && u.hello?.active === u.editing && profileOf(u).layer[L].type !== LAYER_OFF) u.dev.setLayer(L).catch(() => undefined);
-}
-
 // which bank the drawing shows and the button that opens it (tap a bank button to show its bank)
 function bankLine(u: Unit): HTMLElement {
   const p = profileOf(u);
-  const L = u.layer;
-  const t = p.layer[L].type;
+  const { bank: L } = previewOf(u);
   const by = bankButtons(p, L).filter(b => !factoryBluetoothKey(u, CTL_BUTTON0 + b)).map((b) => BUTTON_NAMES[b]).join(', ');
   // which button, then what it opens (or what the pads show while a KEY NOTE / SCALE button is selected)
   const sel = app.selected && app.selected.side === u.side && isButton(app.selected.ctl) ? app.selected.ctl : -1;
@@ -379,7 +385,6 @@ function bankLine(u: Unit): HTMLElement {
     who = by ? `BUTTON ${by}` : L === p.startLayer ? 'START BANK' : 'NO BUTTON';
     what = bankName(L);
   }
-  void t;
   // two lines of fixed height: the drawing below never moves when a tap changes the text
   return h('div', { class: 'bank-line' },
     h('div', { class: 'unit-name' }, u.side === Side.LEFT ? 'LEFT CONTROLLER' : 'RIGHT CONTROLLER', u.dev ? null : h('span', { class: 'hint' }, 'offline')),
@@ -393,7 +398,7 @@ export function layoutPage(): HTMLElement {
   const units = shownUnits();
   const sel = app.selected;
   const selUnit = sel ? app.units[sel.side] : null;
-  const showLayer = sel && selUnit && isPad(sel.ctl) && profileOf(selUnit).layer[selUnit.layer].type === LAYER_KEYS;
+  const showLayer = sel && selUnit && isPad(sel.ctl) && previewOf(selUnit).keyboard;
   const cur = app.units[app.cur];
   const anyDev = app.units.some((u) => u.dev);
 
@@ -432,7 +437,7 @@ export function layoutPage(): HTMLElement {
     !sel || sel.side !== edited.side || isPad(sel.ctl) || (isButton(sel.ctl) && profileOf(edited).ctl[sel.ctl].type === MSG_ACTION && profileOf(edited).ctl[sel.ctl].number === 0)
       ? layerEditor(edited) : null,
     sel && selUnit && isButton(sel.ctl) && profileOf(selUnit).ctl[sel.ctl].type === MSG_ACTION &&
-      profileOf(selUnit).ctl[sel.ctl].number === 7 ? layerEditor(selUnit, true) : null,
+      profileOf(selUnit).ctl[sel.ctl].number === ACT_KEYS ? layerEditor(selUnit, true) : null,
   ];
   // units side by side (wide landscape): the editors below both; stacked (phone): right under the unit edited
   const sideBySide = units.length > 1 && matchMedia(WIDE).matches;
