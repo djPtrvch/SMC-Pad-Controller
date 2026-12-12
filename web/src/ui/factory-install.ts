@@ -1,7 +1,7 @@
 import { cachedStock005 } from '../stock-cache'
 import { withBleDeadline } from '../ble-deadline'
-import { bluetoothSupported, chooseSettingsDevice, midiSupported } from '../device'
-import { factoryVersion } from '../factory-device'
+import { bluetoothSupported, chooseSettingsDevice, DeviceDisconnected, midiSupported } from '../device'
+import { FactoryLoaderCandidate, factoryVersion, versionBeforeOta } from '../factory-device'
 import { assembleFactoryImage } from '../factory-image'
 import { t } from '../i18n'
 import { diagnoseRcsp, installFromFactoryLoader, isStockRecoveryLoader, isStockRecoveryName, restoreStockFromLoader, transferUfw, type SelectLoader } from '../rcsp-ota'
@@ -77,9 +77,9 @@ function beginTrace(operation: string) {
 }
 
 async function diagnose(selected: BluetoothDevice) {
-  releaseBluetoothSettings(selected.id)
   beginTrace(`Read-only Bluetooth OTA diagnostic · firmware ${version}`)
   try {
+    await releaseBluetoothSettings(selected.id)
     const report = await withBleDeadline(12000, () => 'Bluetooth OTA diagnostic', signal => diagnoseRcsp(selected, log, false, signal))
     if (isStockRecoveryName(selected.name) && report?.authenticated && isStockRecoveryLoader(report.info))
       await showRecovery(selected)
@@ -108,10 +108,10 @@ async function showRecovery(selected: BluetoothDevice) {
 }
 
 async function recover(selected: BluetoothDevice, file: Blob, update?: { version: string; image: Uint8Array }) {
-  releaseBluetoothSettings(selected.id)
   beginTrace(update ? `Install JAMboPAD ${update.version} via mandatory loader`
     : 'Restore original SMC-PAD_005 via mandatory loader')
   try {
+    await releaseBluetoothSettings(selected.id)
     status = t('Checking factory loader before recovery')
     percent = 0
     changed()
@@ -187,7 +187,11 @@ export async function rememberSettingsController(unit: Unit) {
 }
 
 export async function detectFactoryController(selected: BluetoothDevice, useUsb = false, recoveryOnly = false) {
-  releaseBluetoothSettings(selected.id)
+  const settings = app.units.find(unit => unit.dev?.connected && unit.dev.link.bluetoothDevice?.id === selected.id)
+  if (settings && !recoveryOnly) {
+    await rememberSettingsController(settings)
+    return
+  }
   recoveryDevice = undefined
   if (device && device.id !== selected.id && !app.units.some(unit =>
     unit.dev?.connected && unit.dev.link.bluetoothDevice?.id === device?.id)) device.gatt?.disconnect()
@@ -197,6 +201,7 @@ export async function detectFactoryController(selected: BluetoothDevice, useUsb 
   status = t('Detecting controller firmware')
   beginTrace('Detecting controller firmware')
   if (recoveryOnly) {
+    await releaseBluetoothSettings(selected.id)
     await identifyRecovery(selected)
     return
   }
@@ -205,7 +210,10 @@ export async function detectFactoryController(selected: BluetoothDevice, useUsb 
   try {
     detected = await factoryVersion(selected, useUsb ? true : undefined, true, useUsb)
   } catch (error) {
-    if (useUsb || !isStockRecoveryName(selected.name)) throw error
+    if (!(error instanceof FactoryLoaderCandidate) || !isStockRecoveryName(selected.name)) {
+      if (selected.gatt?.connected) selected.gatt.disconnect()
+      throw error
+    }
     log(`Version query: ${error instanceof Error ? error.message : String(error)}`)
     try {
       await identifyRecovery(selected)
@@ -296,28 +304,22 @@ async function prepareTarget() {
 }
 
 async function flash(selected: BluetoothDevice, image: Uint8Array, expected: string) {
-  releaseBluetoothSettings(selected.id)
   beginTrace(`Bluetooth OTA · current firmware ${version} · target ${expected}`)
+  const settings = app.units.find(unit => unit.dev?.connected && unit.dev.link.bluetoothDevice?.id === selected.id)?.dev
   // Recheck the live device. Page state may be stale after a power cycle.
   try {
     status = t('Checking controller and firmware compatibility')
     changed()
     log('Reading controller firmware version before OTA')
-    // Android Chrome can deliver the previous settings disconnect after a new
-    // GATT connection has already started. Retry only the read-only version probe,
-    // never the firmware transfer.
-    let detected: string
-    try {
-      detected = await factoryVersion(selected, version !== 'SMC-PAD_005', true, usbVersionReply)
-    } catch (error) {
-      if (!(error instanceof Error) || !/GATT Server is disconnected|Controller disconnected|GATT operation failed/i.test(error.message)) throw error
-      log('Settings GATT handoff interrupted; reconnecting for version check')
-      await new Promise(resolve => setTimeout(resolve, 750))
-      detected = await factoryVersion(selected, version !== 'SMC-PAD_005', true, usbVersionReply)
-    }
+    if (selectedInSettings && !settings) throw new Error(t('Controller firmware changed. Connect it again.'))
+    const detected = await versionBeforeOta(selected, version, usbVersionReply, settings ?? undefined)
     if (detected !== version)
       throw new Error(t('Controller firmware changed. Connect it again.'))
     log(`Controller confirmed ${version}`)
+    if (settings) {
+      if (!await releaseBluetoothSettings(selected.id) || !selected.gatt?.connected) throw new DeviceDisconnected()
+      log('Settings GATT session handed off to RCSP without reconnecting')
+    }
     status = t('Transferring firmware')
     percent = 0
     changed()
@@ -343,9 +345,11 @@ async function flash(selected: BluetoothDevice, image: Uint8Array, expected: str
     await verifyRestart(selected, expected)
   } catch (error) {
     log(`STOP: ${error instanceof Error ? error.message : String(error)}`)
-    if (selected.gatt?.connected) selected.gatt.disconnect()
-    device = undefined
-    version = ''
+    if (!settings?.connected) {
+      if (selected.gatt?.connected) selected.gatt.disconnect()
+      device = undefined
+      version = ''
+    }
     throw error
   }
 }

@@ -14,6 +14,7 @@ export interface Link {
   sendConfirmed?(bytes: Uint8Array): Promise<void>;
   onMessage: ((bytes: Uint8Array) => void) | null;
   close(): void;
+  releaseGatt?(): Promise<void>;
 }
 
 export type DeviceEvent =
@@ -195,17 +196,26 @@ export class Device {
     void Promise.resolve(this.link.send(sysex(CMD.SET_RGB, [pad, (rgb >> 17) & 127, (rgb >> 9) & 127, (rgb >> 1) & 127]))).catch(() => {});
   }
 
-  close() {
-    if (this.closed) return;
+  private retire() {
+    if (this.closed) return false;
     this.closed = true;
     this.link.onMessage = null;
     this.link.onDisconnect = undefined;
-    this.link.close();
     for (const request of this.waiting.values()) {
       clearTimeout(request.timer);
       request.reject(new DeviceDisconnected());
     }
     this.waiting.clear();
+    return true;
+  }
+
+  close() {
+    if (this.retire()) this.link.close();
+  }
+
+  async releaseGatt() {
+    if (!this.connected || !this.link.releaseGatt || !this.retire()) throw new DeviceDisconnected();
+    await this.link.releaseGatt();
   }
 }
 
@@ -338,6 +348,19 @@ export function chooseSettingsDevice(extraServices: BluetoothServiceUUID[] = [])
   });
 }
 
+export class SettingsServiceMissing extends DeviceError {}
+
+// Chrome invalidates characteristic objects on GATT disconnect. A newly
+// discovered characteristic on the next connection needs its own subscription.
+const gattSubscriptions = new WeakSet<BluetoothRemoteGATTCharacteristic>();
+export async function startGattNotifications(ch: BluetoothRemoteGATTCharacteristic, signal: AbortSignal) {
+  if (!gattSubscriptions.has(ch)) {
+    await ch.startNotifications();
+    signal.throwIfAborted();
+    gattSubscriptions.add(ch);
+  }
+}
+
 export async function bluetoothLink(dev: BluetoothDevice, preserveOnMissingService = false): Promise<Link> {
   if (!dev.gatt) throw new DeviceError('Bluetooth GATT is unavailable');
   const gatt = dev.gatt;
@@ -392,7 +415,11 @@ export async function bluetoothLink(dev: BluetoothDevice, preserveOnMissingServi
     connectedOnce = true;
     checkConnected();
     stage = 'discovering JAMboPAD settings service';
-    const service = await gatt.getPrimaryService(BLE_SERVICE);
+    const service = await gatt.getPrimaryService(BLE_SERVICE).catch(error => {
+      if (preserveOnMissingService && error instanceof DOMException && error.name === 'NotFoundError' && gatt.connected)
+        throw new SettingsServiceMissing(error.message);
+      throw error;
+    });
     signal.throwIfAborted();
     checkConnected();
     const ch = await service.getCharacteristic(BLE_CHAR);
@@ -401,7 +428,7 @@ export async function bluetoothLink(dev: BluetoothDevice, preserveOnMissingServi
     notification = ch;
     ch.addEventListener('characteristicvaluechanged', onNotify);
     stage = 'enabling JAMboPAD settings notifications';
-    await ch.startNotifications();
+    await startGattNotifications(ch, signal);
     signal.throwIfAborted();
     checkConnected();
     let queue = Promise.resolve();
@@ -431,6 +458,17 @@ export async function bluetoothLink(dev: BluetoothDevice, preserveOnMissingServi
       send,
       sendConfirmed: ch.properties?.write && typeof ch.writeValueWithResponse === 'function'
         ? bytes => send(bytes, true) : undefined,
+      async releaseGatt() {
+        // Retire the settings handler and pending fragments, then let any existing
+        // ATT write finish before the next owner starts discovery on this server.
+        clear();
+        await withBleDeadline(5000, () => 'releasing JAMboPAD settings', async signal => {
+          signal.addEventListener('abort', () => gatt.disconnect(), { once: true });
+          await queue;
+          signal.throwIfAborted();
+          if (!gatt.connected) throw new DeviceDisconnected();
+        });
+      },
       close,
     };
     return link;
@@ -441,7 +479,7 @@ export async function bluetoothLink(dev: BluetoothDevice, preserveOnMissingServi
     return await withBleDeadline(5000, () => stage, signal =>
       Promise.race([setupDisconnected, openSettings(signal)]));
   } catch (error) {
-    if (preserveOnMissingService && error instanceof DOMException && error.name === 'NotFoundError' && !notification && gatt.connected) clear();
+    if (error instanceof SettingsServiceMissing) clear();
     else close();
     throw error;
   }

@@ -1,28 +1,51 @@
-import { BLE_CHAR, BLE_SERVICE, midiAccess } from './device'
+import { BLE_CHAR, BLE_SERVICE, DeviceDisconnected, midiAccess, startGattNotifications, type Device } from './device'
 import { withBleDeadline } from './ble-deadline'
 import { CMD, parseSysex, REPLY, sysex } from './protocol'
 import { makePacket, parsePacket } from './sinco'
 
+const STOCK_SERVICE = '0000ae40-0000-1000-8000-00805f9b34fb'
+const RCSP_SERVICE = '0000ae00-0000-1000-8000-00805f9b34fb'
+
+// AE00 identifies a candidate only. RCSP still has to authenticate and confirm
+// the mandatory loader flags before the UI offers recovery.
+export class FactoryLoaderCandidate extends Error {}
+
+export async function versionBeforeOta(device: BluetoothDevice, expected: string, usbReply: boolean, settings?: Device) {
+  if (settings) {
+    if (settings.link.bluetoothDevice !== device || !settings.connected) throw new DeviceDisconnected()
+    // The settings session already receives HELLO replies on this characteristic.
+    return (await settings.hello()).fw
+  }
+  return factoryVersion(device, expected !== 'SMC-PAD_005', true, usbReply)
+}
+
 export async function factoryVersion(
-  device: BluetoothDevice, factory: boolean | undefined, keepConnected = false,
+  device: BluetoothDevice, customService: boolean | undefined, keepConnected = false,
   usbReply = false, timeoutMs = 5000,
 ) {
   const gatt = device.gatt
   if (!gatt) throw new Error('Bluetooth GATT is unavailable')
-  let verified = false
+  let connecting = false
+  let reuseConnection = false
   let stage = 'connecting to controller'
   const cleanup: (() => void)[] = []
   try {
     const version = await withBleDeadline(timeoutMs, () => stage, async signal => {
-      if (!gatt.connected) await gatt.connect()
-      if (signal.aborted) gatt.disconnect()
+      if (!gatt.connected) {
+        connecting = true
+        try { await gatt.connect() } finally { connecting = false }
+      }
       signal.throwIfAborted()
       stage = 'discovering firmware service'
-      const services = factory === undefined ? await gatt.getPrimaryServices() : undefined
+      const services = customService === undefined ? await gatt.getPrimaryServices() : undefined
       signal.throwIfAborted()
-      const custom = factory ?? services?.some(service => service.uuid === BLE_SERVICE) ?? false
-      const serviceId = custom ? BLE_SERVICE : '0000ae40-0000-1000-8000-00805f9b34fb'
-      const service = services?.find(item => item.uuid === serviceId) ?? await gatt.getPrimaryService(serviceId)
+      const custom = customService ?? services?.some(service => service.uuid === BLE_SERVICE) ?? false
+      const serviceId = custom ? BLE_SERVICE : STOCK_SERVICE
+      const discovered = services?.find(item => item.uuid === serviceId)
+      if (!gatt.connected) throw new DeviceDisconnected()
+      if (services && !discovered && services.some(service => service.uuid === RCSP_SERVICE))
+        throw new FactoryLoaderCandidate('RCSP found without a firmware version service')
+      const service = discovered ?? await gatt.getPrimaryService(serviceId)
       signal.throwIfAborted()
       const tx = await service.getCharacteristic(custom ? BLE_CHAR : 0xae41)
       signal.throwIfAborted()
@@ -50,8 +73,9 @@ export async function factoryVersion(
         rx.addEventListener('characteristicvaluechanged', onNotify)
         cleanup.push(() => rx.removeEventListener('characteristicvaluechanged', onNotify))
         stage = 'enabling firmware version notifications'
-        await rx.startNotifications()
+        await startGattNotifications(rx, signal)
         signal.throwIfAborted()
+        if (!gatt.connected) throw new DeviceDisconnected()
       }
       let helloSent = false
       if (custom && usbReply) {
@@ -81,11 +105,14 @@ export async function factoryVersion(
         : 'waiting for SINCO firmware version'
       return reply
     })
-    verified = true
+    reuseConnection = true
     return version
+  } catch (error) {
+    if (error instanceof FactoryLoaderCandidate) reuseConnection = true
+    throw error
   } finally {
     cleanup.forEach(remove => remove())
-    if (!verified || !keepConnected) gatt.disconnect()
+    if ((!reuseConnection || !keepConnected) && (gatt.connected || connecting)) gatt.disconnect()
   }
 }
 

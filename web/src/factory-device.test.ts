@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { BLE_SERVICE } from './device'
-import { factoryVersion } from './factory-device'
+import { BLE_SERVICE, SettingsServiceMissing, bluetoothLink } from './device'
+import { FactoryLoaderCandidate, factoryVersion } from './factory-device'
 import { CMD, REPLY, sysex } from './protocol'
+import { makePacket } from './sinco'
 
 function mockDevice() {
   const ch = Object.assign(new EventTarget(), {
@@ -47,6 +48,44 @@ it('times out a pending notification subscription and disconnects without sendin
   await result
   expect(gatt.disconnect).toHaveBeenCalledOnce()
   expect(ch.writeValueWithoutResponse).not.toHaveBeenCalled()
+})
+
+it('identifies stock by its SINCO reply and reuses AE42 on the same connection', async () => {
+  const { ch, gatt, device } = mockDevice()
+  const stock = { uuid: '0000ae40-0000-1000-8000-00805f9b34fb', getCharacteristic: async () => ch }
+  gatt.getPrimaryServices = async () => [stock]
+  gatt.getPrimaryService = async () => stock
+  ch.writeValueWithoutResponse.mockImplementation(async request => {
+    expect(request).toEqual(new Uint8Array(makePacket(0x11)))
+    ch.value = new DataView(makePacket(0x11, new TextEncoder().encode('SMC-PAD_005\0')).buffer)
+    ch.dispatchEvent(new Event('characteristicvaluechanged'))
+  })
+  await expect(factoryVersion(device, undefined, true)).resolves.toBe('SMC-PAD_005')
+  await expect(factoryVersion(device, false, true)).resolves.toBe('SMC-PAD_005')
+  expect(ch.startNotifications).toHaveBeenCalledOnce()
+  expect(gatt.disconnect).not.toHaveBeenCalled()
+})
+
+it('hands an AE00-only candidate to RCSP on the existing GATT connection without writing a version query', async () => {
+  const { ch, gatt } = mockDevice()
+  const device = Object.assign(new EventTarget(), { gatt }) as unknown as BluetoothDevice
+  const missing = new DOMException('Service not found', 'NotFoundError')
+  gatt.getPrimaryServices = async () => [{ uuid: '0000ae00-0000-1000-8000-00805f9b34fb',
+    getCharacteristic: async () => { throw missing } }]
+  gatt.getPrimaryService = async () => { throw missing }
+  await expect(bluetoothLink(device, true)).rejects.toBeInstanceOf(SettingsServiceMissing)
+  await expect(factoryVersion(device, undefined, true)).rejects.toBeInstanceOf(FactoryLoaderCandidate)
+  expect(gatt.disconnect).not.toHaveBeenCalled()
+  expect(ch.writeValueWithoutResponse).not.toHaveBeenCalled()
+})
+
+it('does not classify a missing settings characteristic as a missing settings service', async () => {
+  const { gatt } = mockDevice()
+  const device = Object.assign(new EventTarget(), { gatt }) as unknown as BluetoothDevice
+  const missing = new DOMException('Characteristic not found', 'NotFoundError')
+  gatt.getPrimaryService = async () => ({ uuid: BLE_SERVICE, getCharacteristic: async () => { throw missing } })
+  await expect(bluetoothLink(device, true)).rejects.toBe(missing)
+  expect(gatt.disconnect).toHaveBeenCalledOnce()
 })
 
 it('confirms 0.8.0 using the USB response to the selected BLE device’s HELLO', async () => {

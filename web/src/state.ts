@@ -183,9 +183,14 @@ export function detach(u: Unit, reconnectBluetooth?: BluetoothDevice) {
 }
 
 /** Settings and factory OTA share Chrome's GATT server for the same controller. */
-export function releaseBluetoothSettings(id: string) {
+export async function releaseBluetoothSettings(id: string) {
   const current = app.units.find(unit => unit.dev?.link.bluetoothDevice?.id === id);
-  if (current) detach(current);
+  const dev = current?.dev;
+  if (!current || !dev?.connected) return false;
+  const released = dev.releaseGatt();
+  detach(current, dev.link.bluetoothDevice);
+  await released;
+  return true;
 }
 
 // the device was switched to the other side: the slots trade places

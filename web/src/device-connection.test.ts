@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { BLE_CHAR, BLE_SERVICE, Device, DeviceDisconnected, bluetoothLink, chooseSettingsDevice, pairMidiPorts } from './device'
-import { CMD, EV, REPLY, Side, sysex } from './protocol'
+import { versionBeforeOta } from './factory-device'
+import { CMD, EV, FORMAT_VERSION, REPLY, Side, sysex } from './protocol'
+import { connectRcsp } from './rcsp-gatt'
 import { app, attach, detach, releaseBluetoothSettings } from './state'
 import { SimDevice } from './sim'
 
@@ -28,13 +30,13 @@ function gattHarness() {
   const channels: Characteristic[] = []
   const gatt = {
     connected: false,
-    async connect() { this.connected = true; return this },
-    disconnect() {
-      this.connected = false
+    connect: vi.fn(async () => { gatt.connected = true; return gatt }),
+    disconnect: vi.fn(() => {
+      gatt.connected = false
       device.dispatchEvent(new Event('gattserverdisconnected'))
-    },
-    getPrimaryService: vi.fn(async (_id: string) => ({
-      getCharacteristic: async (id: string) => {
+    }),
+    getPrimaryService: vi.fn(async (_id: BluetoothServiceUUID) => ({
+      getCharacteristic: async (id: BluetoothCharacteristicUUID) => {
         expect(id).toBe(BLE_CHAR)
         const channel = new Characteristic()
         channels.push(channel)
@@ -160,16 +162,63 @@ it('selects the named Master and leaves Private and MCP alone', async () => {
 
 it('binds devices to their reported side and only releases the settings session for the OTA target', async () => {
   const { device } = gattHarness()
-  const first = Object.assign(new SimDevice(Side.RIGHT), { bluetoothDevice: device })
+  const first = Object.assign(new SimDevice(Side.RIGHT), { bluetoothDevice: device, releaseGatt: vi.fn(async () => {}) })
   const right = new Device(first)
   await attach(right, null)
   await expect(attach(new Device(new SimDevice(Side.RIGHT)), null)).rejects.toThrow('right side')
   expect(app.units[Side.RIGHT].dev).toBe(right)
   expect(app.units[Side.LEFT].dev).toBeNull()
-  releaseBluetoothSettings('some-other-pad')
+  await releaseBluetoothSettings('some-other-pad')
   expect(right.connected).toBe(true)
-  releaseBluetoothSettings(device.id)
+  await releaseBluetoothSettings(device.id)
   expect(app.units[Side.RIGHT].dev).toBeNull()
+  expect(first.releaseGatt).toHaveBeenCalledOnce()
+})
+
+it('confirms 0.8.2 over the live settings subscription then hands off the same GATT connection', async () => {
+  const { device, gatt, channels } = gattHarness()
+  const dev = new Device(await bluetoothLink(device))
+  const settings = channels[0]
+  settings.writeValueWithoutResponse.mockImplementationOnce(async bytes => {
+    expect(bytes).toEqual(sysex(CMD.HELLO))
+    settings.notify(sysex(CMD.HELLO | REPLY, [0, 0, 8, 2, FORMAT_VERSION, Side.RIGHT]))
+  })
+  await expect(versionBeforeOta(device, '0.8.2', false, dev)).resolves.toBe('0.8.2')
+  expect(settings.startNotifications).toHaveBeenCalledOnce()
+  expect(gatt.getPrimaryService).toHaveBeenCalledOnce()
+
+  const events = vi.fn()
+  dev.listeners.add(events)
+  let finishWrite!: () => void
+  const writing = new Promise<void>(resolve => { finishWrite = resolve })
+  const started = vi.fn()
+  settings.writeValueWithoutResponse.mockImplementationOnce(() => { started(); return writing })
+  const pendingWrite = dev.link.send(new Uint8Array(21))
+  const cancelledWrite = expect(pendingWrite).rejects.toBeInstanceOf(DeviceDisconnected)
+  await vi.waitFor(() => expect(started).toHaveBeenCalledOnce())
+  const released = vi.fn()
+  const handoff = dev.releaseGatt().then(released)
+  settings.notify(sysex(EV.IDENTIFY, [0, 2, 88]))
+  dev.close()
+  await Promise.resolve()
+  expect(released).not.toHaveBeenCalled()
+  finishWrite()
+  await Promise.all([handoff, cancelledWrite])
+  expect(events).not.toHaveBeenCalled()
+  expect(settings.writeValueWithoutResponse).toHaveBeenCalledTimes(2)
+  expect(dev.connected).toBe(false)
+  expect(gatt.connected).toBe(true)
+  const rcspRx = Object.assign(new Characteristic(), { properties: { write: false, notify: true } })
+  const rcspTx = Object.assign(new Characteristic(), { properties: { write: false, writeWithoutResponse: true } })
+  gatt.getPrimaryService.mockImplementationOnce(async id => {
+    expect(id).toBe(0xae00)
+    return { getCharacteristic: async uuid => uuid === 0xae02 ? rcspRx : rcspTx }
+  })
+  const channel = await connectRcsp(device, vi.fn(), vi.fn())
+  expect(rcspRx.startNotifications).toHaveBeenCalledOnce()
+  expect(gatt.connect).toHaveBeenCalledOnce()
+  expect(gatt.disconnect).not.toHaveBeenCalled()
+  channel.close()
 })
 
 it('restores the active Identify state and routes pad events after a settings reconnect', async () => {

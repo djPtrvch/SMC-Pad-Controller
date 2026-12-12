@@ -43,6 +43,7 @@ it('reports a GATT disconnect during subscription without waiting for the timeou
   })
   const operation = connectRcsp(device, vi.fn(), vi.fn())
   await started
+  server.connected = false
   device.dispatchEvent(new Event('gattserverdisconnected'))
   await expect(operation).rejects.toThrow('Bluetooth disconnected during AE02 subscription')
   expect(server.disconnect).toHaveBeenCalledTimes(1)
@@ -63,7 +64,11 @@ it('reuses the GATT session from device identification through AE02 setup', asyn
   const connect = vi.fn(async () => server)
   Object.assign(device, { gatt: Object.assign(server, { connect }) })
   const log = vi.fn()
-  const link = await connectRcsp(device, vi.fn(), vi.fn(), log)
+  const closed = vi.fn()
+  const link = await connectRcsp(device, vi.fn(), closed, log)
+  // Android can dispatch an old disconnect event while the live server is connected.
+  device.dispatchEvent(new Event('gattserverdisconnected'))
+  expect(closed).not.toHaveBeenCalled()
   expect(connect).not.toHaveBeenCalled()
   expect(server.disconnect).not.toHaveBeenCalled()
   expect(log).toHaveBeenCalledWith('GATT reusing controller connection for RCSP')

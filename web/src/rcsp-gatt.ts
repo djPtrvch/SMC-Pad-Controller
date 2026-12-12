@@ -39,12 +39,15 @@ export async function connectRcsp(
     open = false
     abortSubscription?.()
     signal?.removeEventListener('abort', close)
-    device.removeEventListener('gattserverdisconnected', close)
+    device.removeEventListener('gattserverdisconnected', onDisconnect)
     rx?.removeEventListener('characteristicvaluechanged', notify)
     server.disconnect()
     disconnected()
   }
-  device.addEventListener('gattserverdisconnected', close)
+  function onDisconnect() {
+    if (!server.connected) close()
+  }
+  device.addEventListener('gattserverdisconnected', onDisconnect)
   signal?.addEventListener('abort', close, { once: true })
   try {
     if (inspectServices) {

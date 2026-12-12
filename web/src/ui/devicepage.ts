@@ -1,6 +1,6 @@
 import { t } from '../i18n';
 // DEVICE: connect the pads (Web MIDI) or virtual ones, each unit's side and MIDI OUT, firmware.
-import { Device, DeviceError, type PortPair, bluetoothLink, bluetoothSupported, midiLink, midiPorts, midiSupported, usbSupported } from '../device';
+import { Device, DeviceError, SettingsServiceMissing, type PortPair, bluetoothLink, bluetoothSupported, midiLink, midiPorts, midiSupported, usbSupported } from '../device';
 import { DfuDevice } from '../dfu';
 import { PROFILES, Side, THRU_MODES } from '../protocol';
 import { SimDevice } from '../sim';
@@ -73,10 +73,10 @@ function connectBluetooth(previous?: BluetoothDevice) {
       }
       let link;
       try {
-        link = await bluetoothLink(selected, !previous);
+        link = await bluetoothLink(selected, true);
       } catch (error) {
         // Stock and the factory loader expose their own services instead of JAMboPAD settings.
-        if (!previous && error instanceof DOMException && error.name === 'NotFoundError') {
+        if (error instanceof SettingsServiceMissing) {
           await detectFactoryController(selected);
           return;
         }
@@ -143,7 +143,7 @@ function unitCard(u: Unit): HTMLElement {
   const previous = u.reconnectBluetooth;
   return h('section', { class: 'card' }, h('h2', {}, name),
     h('p', {}, online ? `${u.dev!.link.name} · ${t('Firmware version')} ${online.fw}` : 'Not connected'),
-    online ? h('button', { onclick: () => detach(u) }, 'DISCONNECT') :
+    online ? h('button', { disabled: !!u.dev?.link.bluetoothDevice && factoryBluetoothBusy(), onclick: () => detach(u) }, 'DISCONNECT') :
       previous ? h('button', { disabled: factoryBluetoothBusy() || !!app.busy || app.connectingBluetooth,
         onclick: () => connectBluetooth(previous) }, 'RECONNECT BLUETOOTH') : null);
 }
