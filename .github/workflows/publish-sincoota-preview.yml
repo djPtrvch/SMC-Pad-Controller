@@ -35,7 +35,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: factory005
-          run-id: 48950641054
+          run-id: 48954715407
           github-token: ${{ github.token }}
           path: factory005
       - name: Build only the web configurator with the published firmware
@@ -58,9 +58,12 @@ jobs:
           grep -lF "RECONNECT BLUETOOTH" dist/assets/*.js
           grep -lF "The right side already has a controller" dist/assets/*.js
           grep -lF "Hold the physical Bluetooth button" dist/assets/*.js
+          grep -lF "CONNECT USB" dist/assets/*.js
+          grep -lF "Controller for firmware operations" dist/assets/*.js
+          grep -lF "Engineering" dist/assets/*.js
           cmp ../factory005/app.bin dist/factory005/app.bin
           cmp ../factory005/manifest.json dist/factory005/manifest.json
-          test "$(jq -r .version dist/factory005/manifest.json)" = 0.8.2
+          test "$(jq -r .version dist/factory005/manifest.json)" = 0.8.3
       - name: Verify the stable files and add the test route
         run: |
           set -euo pipefail
