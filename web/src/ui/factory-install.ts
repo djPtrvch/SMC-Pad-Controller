@@ -328,7 +328,7 @@ async function flash(selected: BluetoothDevice, image: Uint8Array, expected: str
       if (reconnecting) {
         writing = true
         percent = firmwareProgress(percent ?? 0, 100, 'prepare')
-        status = t('Choose the factory loader to continue')
+        status = t('Looking for the Bluetooth loader')
       } else {
         // The SDK reports a separate percentage for each part.
         const preparing = !writing && type === 0 // UPGRADE_TYPE_CHECK_FILE
@@ -340,6 +340,7 @@ async function flash(selected: BluetoothDevice, image: Uint8Array, expected: str
       selectLoader = next
       cancelLoader = cancel
       loaderSearchAttempted = false
+      if (next) status = t('Choose the factory loader to continue')
       changed()
     })
     await verifyRestart(selected, expected)
@@ -430,8 +431,9 @@ export function factoryInstallSection() {
       } }, 'Restore Stock') : null,
     ),
     selectLoader ? h('div', { class: 'row' },
+      h('p', { class: 'hint' }, 'Expected Bluetooth loader name: SMC Pad'),
       h('button', { class: 'primary', disabled: selectingLoader, onclick: () => void chooseLoader() },
-        loaderSearchAttempted ? 'SEARCH FOR FACTORY LOADER AGAIN' : 'CONTINUE INSTALLATION'),
+        loaderSearchAttempted ? 'SEARCH FOR FACTORY LOADER AGAIN' : 'CHOOSE BLUETOOTH LOADER'),
       loaderSearchAttempted ? h('button', { disabled: selectingLoader, onclick: () => void chooseLoader(true) },
         'CHOOSE LOADER FROM ALL BLUETOOTH DEVICES') : null,
       h('button', { disabled: selectingLoader, onclick: () => cancelLoader?.() },

@@ -21,6 +21,7 @@ struct PanelHal : jp::Hal {
     }
     int storeWrite(int, const void *, int length) override { return length; }
     void setBluetooth(bool on) override { radio = on; }
+    void setSide(jp::Side) override {}
     void enterBootloader() override {}
 };
 
@@ -35,6 +36,8 @@ std::vector<uint8_t> panelMidi;
 
 extern "C" {
 void jp_start(uint32_t);
+void jp_init_identity();
+const char *jp_device_name();
 void jp_tick(uint32_t);
 void jp_pad(int, uint16_t, uint32_t);
 void jp_buttons(uint16_t, uint32_t);
@@ -61,6 +64,8 @@ static void checkPhysicalLights(jp::Side side, uint8_t mode, uint8_t type) {
     jp::defaultDevice(device);
     device.side = side;
     jp::serializeDevice(device, panelDevice);
+    jp_init_identity();
+    assert(std::strcmp(jp_device_name(), side == jp::SIDE_LEFT ? "JAMboPAD LEFT" : "JAMboPAD RIGHT") == 0);
     jp::Profile profile;
     jp::defaultProfile(profile, side);
     profile.startLayer = 0;

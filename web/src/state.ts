@@ -1,6 +1,6 @@
 // The configurator's state: two units (LEFT and RIGHT), each with its device (if connected) and profiles.
 import { Device, DeviceDisconnected, DeviceEvent } from './device';
-import { CTL_BUTTON0, CTL_KNOB0, Hello, PROFILES, Profile, Side, defaultProfile } from './protocol';
+import { CTL_BUTTON0, CTL_KNOB0, Hello, PROFILES, Profile, Side, cloneProfile, defaultProfile } from './protocol';
 import { SimDevice } from './sim';
 
 export type Tab = 'device' | 'layout' | 'sensitivity' | 'profiles';
@@ -50,16 +50,51 @@ export function changed() {
 
 export const deviceListeners = new Set<(u: Unit, e: DeviceEvent) => void>();
 
-// edits reach the device after a short pause (one SET_PROFILE for a burst of changes)
-const pushTimers = [0, 0];
-export function profileEdited(u: Unit = unit()) {
-  if (u.dev) u.unsaved = true;
-  clearTimeout(pushTimers[u.side]);
-  const i = u.editing;
-  pushTimers[u.side] = window.setTimeout(() => {
-    u.dev?.setProfile(i, u.profiles[i]).catch((e) => report(e));
-  }, 250);
+type Edit = { profile: Profile; sent?: Promise<void> };
+const profileEdits = new WeakMap<Device, { timer?: ReturnType<typeof setTimeout>; pending: Map<number, Edit>; revision: number }>();
+
+export function profileEdited(u: Unit = unit(), index = u.editing) {
+  const dev = u.dev;
+  if (dev) {
+    let edits = profileEdits.get(dev);
+    if (!edits) {
+      edits = { pending: new Map(), revision: 0 };
+      profileEdits.set(dev, edits);
+    }
+    u.unsaved = true;
+    edits.revision++;
+    edits.pending.set(index, { profile: cloneProfile(u.profiles[index]) });
+    clearTimeout(edits.timer);
+    edits.timer = setTimeout(() => {
+      void flushProfiles(dev).catch(e => { if (dev.connected) report(e); });
+    }, 250);
+  }
   changed();
+}
+
+export async function flushProfiles(dev: Device) {
+  const edits = profileEdits.get(dev);
+  if (!edits) return;
+  clearTimeout(edits.timer);
+  while (edits.pending.size) {
+    await Promise.all([...edits.pending].map(([index, edit]) => {
+      edit.sent ??= dev.setProfile(index, edit.profile).then(() => {
+        if (edits.pending.get(index) === edit) edits.pending.delete(index);
+      }).finally(() => { edit.sent = undefined; });
+      return edit.sent;
+    }));
+  }
+}
+
+export async function saveProfiles(u: Unit) {
+  const dev = u.dev;
+  if (!dev || !u.unsaved) return;
+  await flushProfiles(dev);
+  const edits = profileEdits.get(dev);
+  const revision = edits?.revision;
+  await dev.save();
+  const current = app.units.find(slot => slot.dev === dev);
+  if (current && revision === edits?.revision && !edits?.pending.size) current.unsaved = false;
 }
 
 export function report(e: unknown) {
@@ -93,8 +128,8 @@ export function sideConflict(side: Side) {
   return side === Side.RIGHT ? 'The right side already has a controller' : 'The left side already has a controller';
 }
 
-export async function attach(dev: Device, sim: SimDevice | null) {
-  const hello = await dev.hello();
+export async function attach(dev: Device, sim: SimDevice | null, verified?: Hello) {
+  const hello = verified ?? await dev.hello();
   const side = hello.side;
   if (sideOccupied(side)) throw new Error(sideConflict(side));
   const bluetoothId = dev.link.bluetoothDevice?.id;
@@ -141,7 +176,9 @@ export async function attach(dev: Device, sim: SimDevice | null) {
       changed();
     }
     if (e.kind === 'profile' && u.hello) {
+      if (u.editing === u.hello.active) u.editing = e.index;
       u.hello.active = e.index;
+      u.layer = u.profiles[e.index].startLayer;
       changed();
     }
     if (e.kind === 'layer') {
@@ -174,7 +211,10 @@ export function detach(u: Unit, reconnectBluetooth?: BluetoothDevice) {
   u.resumeIdentify = !!reconnectBluetooth && u.identify;
   u.identify = false;
   u.reconnectBluetooth = reconnectBluetooth;
-  clearTimeout(pushTimers[u.side]);
+  if (dev) {
+    clearTimeout(profileEdits.get(dev)?.timer);
+    profileEdits.delete(dev);
+  }
   for (const key of app.flash.keys()) {
     if (key.startsWith(`${u.side}:`)) app.flash.delete(key);
   }

@@ -1,7 +1,7 @@
 import { connectRcsp } from './rcsp-gatt'
 import { chooseBluetoothDevice } from './device'
 import { withBleDeadline } from './ble-deadline'
-import { loaderAdvertisement, sameController, type LoaderIdentity } from './rcsp-loader'
+import { authorizedLoader, loaderAdvertisement, rememberLoader, sameController, type LoaderIdentity } from './rcsp-loader'
 import { readStock005 } from './stock-image'
 import { isDiagnosticPacket, rcspTrace, type OtaLog } from './rcsp-trace'
 import { BluetoothDevice as Peer, OTAWrapper, OtaConfig, OtaError, OtaLog as sdkLog, type OTAUpgradeCallback, type UpgradeType } from './vendor/jieli/jl_ota_2.2.0_ota.esm.js'
@@ -22,7 +22,7 @@ export function isStockRecoveryLoader(mode?: RecoveryMode) {
 }
 
 export function isStockRecoveryName(name?: string) {
-  return /^(?:SMC[ -]PAD|JAMboPAD)(?: [LR])?$/i.test(name?.trim() ?? '')
+  return /^(?:SMC[ -]PAD|JAMboPAD)(?: L(?:EFT)?| R(?:IGHT)?)?$/i.test(name?.trim() ?? '')
 }
 
 export async function restoreStockFromLoader(device: BluetoothDevice, file: Blob, progress: Progress, log: OtaLog) {
@@ -143,7 +143,7 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
       log(transfer.direct === 'stock' ? 'Confirmed mandatory loader; sending original SMC-PAD_005 UFW directly'
         : 'Confirmed mandatory loader; sending the verified JAMboPAD UFW directly')
     }
-    const { progress } = transfer
+    const { progress, chooseLoader } = transfer
     trace.stage('Calling SDK startOTA (BLE, legacy reboot mode)')
     log(`Verified UFW available · ${bytes.length} B`)
     let firstRead = true
@@ -180,7 +180,51 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
           clearTimeout(timer)
           waitingForLoader = true
           trace.stage(`waiting for OTA loader selection · advertisement filter=${!!advertisement}`)
-          transfer.chooseLoader(async (unfiltered = false) => {
+          async function resume(selected: BluetoothDevice, matchedAdvertisement = false) {
+            if (!active) return false
+            closeChannel()
+            validatingLoader = true
+            const candidate = new AbortController()
+            try {
+              const target = await withBleDeadline(12000, trace.phase, async signal => {
+                const failedCandidate = new Promise<never>((_, reject) => { rejectCandidate = reject })
+                signal.addEventListener('abort', () => candidate.abort(), { once: true })
+                return Promise.race([failedCandidate, attach(selected, candidate.signal)])
+              })
+              if (!active) return false
+              if (!authenticated || target?.mandatoryUpgradeFlag !== 1)
+                throw new Error('Selected device did not authenticate in OTA loader mode')
+              if (!matchedAdvertisement && !sameController(device.id, selected.id, identity, target))
+                throw new Error('Selected loader does not match the original controller')
+              if (sdkReconnectExpired && !isStockRecoveryLoader(target))
+                throw new Error('Direct OTA requires an authenticated single-bank mandatory loader')
+            } catch (error) {
+              candidate.abort()
+              closeChannel()
+              if (active) throw error
+              return false
+            } finally {
+              rejectCandidate = undefined
+              validatingLoader = false
+            }
+            rememberLoader(device, selected)
+            resumed = true
+            waitingForLoader = false
+            chooseLoader(null)
+            armTransferTimeout()
+            progress(0)
+            firstRead = true
+            if (sdkReconnectExpired) {
+              trace.stage('Continuing directly in the verified loader after the SDK reconnect expired')
+              startedInLoader = true
+              start()
+            } else {
+              trace.stage('Verified loader identity and mandatory OTA mode; resuming the existing transfer')
+              callback.onResult(peer.deviceId)
+            }
+            return true
+          }
+          const showChooser = () => chooseLoader(async (unfiltered = false) => {
             if (!active || selecting || resumed) return false
             selecting = true
             try {
@@ -189,52 +233,28 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
                 filters: [{ manufacturerData: [filter] }],
                 optionalServices: [0xae00],
               } : { acceptAllDevices: true, optionalServices: [0xae00] })
-              if (!selected || !active) return false
-              closeChannel()
-              validatingLoader = true
-              const candidate = new AbortController()
-              try {
-                const target = await withBleDeadline(12000, trace.phase, async signal => {
-                  const failedCandidate = new Promise<never>((_, reject) => { rejectCandidate = reject })
-                  signal.addEventListener('abort', () => candidate.abort(), { once: true })
-                  return Promise.race([failedCandidate, attach(selected, candidate.signal)])
-                })
-                if (!active) return false
-                if (!authenticated || target?.mandatoryUpgradeFlag !== 1)
-                  throw new Error('Selected device did not authenticate in OTA loader mode')
-                if (!filter && !sameController(device.id, selected.id, identity, target))
-                  throw new Error('Selected loader does not match the original controller')
-                if (sdkReconnectExpired && !isStockRecoveryLoader(target))
-                  throw new Error('Direct OTA requires an authenticated single-bank mandatory loader')
-              } catch (error) {
-                candidate.abort()
-                closeChannel()
-                if (active) throw error
-                return false
-              } finally {
-                rejectCandidate = undefined
-                validatingLoader = false
-              }
-              resumed = true
-              waitingForLoader = false
-              transfer.chooseLoader(null)
-              armTransferTimeout()
-              progress(0)
-              firstRead = true
-              if (sdkReconnectExpired) {
-                trace.stage('Continuing directly in the verified loader after the SDK reconnect expired')
-                startedInLoader = true
-                start()
-              } else {
-                trace.stage('Verified loader identity and mandatory OTA mode; resuming the existing transfer')
-                callback.onResult(peer.deviceId)
-              }
-              return true
+              return !!selected && await resume(selected, !!filter)
             } finally {
               selecting = false
             }
           }, () => reject(new Error('Stopped waiting for the factory loader')))
           progress(0, true)
+          void withBleDeadline(2000, () => 'checking authorized Bluetooth devices',
+            () => authorizedLoader(device)).catch(() => undefined).then(async known => {
+            if (!active) return
+            if (known) {
+              trace.stage('Connecting to the previously authorized factory loader')
+              try {
+                if (await resume(known)) return
+              } catch (error) {
+                log(`Automatic loader connection: ${error instanceof Error ? error.message : String(error)}`)
+              }
+            }
+            if (active) {
+              trace.stage('waiting for OTA loader selection')
+              showChooser()
+            }
+          })
         },
         onReadData: (offset, size) => {
           if (firstRead) {

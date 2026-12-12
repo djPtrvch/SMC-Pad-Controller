@@ -9,7 +9,7 @@ namespace jp {
 
 // Factory OTA builds have a distinct version from the open-smc-pad DFU build.
 #ifdef JAMBO_FACTORY_005
-static const uint8_t FW_MAJOR = 0, FW_MINOR = 8, FW_PATCH = 3;
+static const uint8_t FW_MAJOR = 0, FW_MINOR = 8, FW_PATCH = 4;
 #else
 static const uint8_t FW_MAJOR = 0, FW_MINOR = 7, FW_PATCH = 0;
 #endif
@@ -103,6 +103,7 @@ struct Device {
     uint8_t thru;               // Thru: what from USB goes to the 3.5 mm MIDI OUT
     uint8_t controlsOut;        // 1: the controls' own messages go to MIDI OUT too
     uint8_t ble;                // 1: Bluetooth (BLE-MIDI and the settings service) on
+    bool sideAssigned;
 };
 
 // ------------------------------------------------------------------ scales (JAMbo's list)

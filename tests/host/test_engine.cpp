@@ -41,13 +41,24 @@ struct MockHal : Hal {
     std::vector<uint8_t> last() { return out.empty() ? std::vector<uint8_t>() : out.back(); }
 };
 
-static void feed(Engine &e, const std::vector<uint8_t> &bytes) { for (uint8_t b : bytes) e.midiIn(b); }
+static void feed(Engine &e, const std::vector<uint8_t> &bytes, Engine::Port port = Engine::PORT_USB) {
+    for (uint8_t b : bytes) e.midiIn(b, port);
+}
 
 static std::vector<uint8_t> sysex(uint8_t cmd, std::vector<uint8_t> payload) {
     std::vector<uint8_t> m = {0xF0, 0x7D, 0x4A, 0x50, cmd};
     m.insert(m.end(), payload.begin(), payload.end());
     m.push_back(0xF7);
     return m;
+}
+
+static void setProfile(Engine &engine, int i, const Profile &profile) {
+    uint8_t raw[PROFILE_BYTES], packed[2000];
+    serializeProfile(profile, raw);
+    const size_t n = pack7(raw, PROFILE_BYTES, packed);
+    std::vector<uint8_t> payload = {(uint8_t)i};
+    payload.insert(payload.end(), packed, packed + n);
+    feed(engine, sysex(CMD_SET_PROFILE, payload), Engine::PORT_BLE_CFG);
 }
 
 // a hit: rises to `peak` and holds `holdMs`, sampled every 3 ms (about the pad scan rate)
@@ -228,6 +239,71 @@ static void testFeedbackLeds() {
     CHECK(hal.led[7]);
 }
 
+static void testLiveProfileAndMidiState() {
+    MockHal hal;
+    Engine e(hal);
+    e.begin(0);
+    CHECK(!e.device().sideAssigned);
+    Profile p = e.activeProfile();
+    const int button = 5;
+    p.ctl[CTL_BUTTON0 + button] = {MSG_NOTE, 4, 79, MODE_MOMENTARY, 0, 0, 0, 0};
+    p.ctl[0] = {MSG_NOTE, 4, 61, MODE_MOMENTARY, 0, 1, 1, 0};
+    p.ctl[CTL_KNOB0] = {MSG_CC, 4, 8, KNOB_ABS, 0, 127, 2, 0};
+    p.sens.curve = CURVE_FIXED;
+    p.sens.fixedVelocity = 88;
+    setProfile(e, 0, p);
+    uint32_t now = 0;
+    hit(e, 0, 920, now);
+    CHECK(hal.out[hal.out.size() - 2] == std::vector<uint8_t>({0x94, 61, 88}));
+    e.knobEvent(0, 1);
+    CHECK(hal.last() == std::vector<uint8_t>({0xb4, 8, 2}));
+    e.buttonEvent(button, true, now);
+    CHECK(hal.last() == std::vector<uint8_t>({0x94, 79, 127}));
+
+    p.ctl[CTL_BUTTON0 + button] = {MSG_CC, 5, 27, MODE_TOGGLE, 0, 0, 0, 0};
+    setProfile(e, 0, p);
+    CHECK(hal.out[hal.out.size() - 2] == std::vector<uint8_t>({0x84, 79, 0}));
+    hal.out.clear();
+    e.buttonEvent(button, false, ++now);
+    CHECK(hal.out.empty());
+    e.buttonEvent(button, true, ++now);
+    e.buttonEvent(button, false, ++now);
+    CHECK(hal.out == std::vector<std::vector<uint8_t>>({{0xb5, 27, 127}}));
+
+    for (auto port : {Engine::PORT_USB, Engine::PORT_BLE_MIDI}) {
+        feed(e, {0xb5, 27, 127}, port);
+        e.tick(++now);
+        CHECK(hal.led[button]);
+        feed(e, {0xb5, 27, 0}, port);
+        e.tick(++now);
+        CHECK(!hal.led[button]);
+        e.buttonEvent(button, true, ++now);
+        e.buttonEvent(button, false, ++now);
+        CHECK(hal.last() == std::vector<uint8_t>({0xb5, 27, 127}));
+    }
+    p.sens.onThreshold = 950;
+    setProfile(e, 0, p);
+    feed(e, sysex(CMD_SAVE, {}));
+    e.tick(++now);
+    CHECK(hal.led[button]);
+    e.knobEvent(0, 1);
+    CHECK(hal.last() == std::vector<uint8_t>({0xb4, 8, 4}));
+    hal.out.clear();
+    hit(e, 0, 920, now);
+    CHECK(hal.out.empty());
+    e.buttonEvent(button, true, ++now);
+    e.buttonEvent(button, false, ++now);
+    CHECK(hal.last() == std::vector<uint8_t>({0xb5, 27, 0}));
+
+    feed(e, sysex(CMD_SELECT, {1}));
+    CHECK(e.device().active == 1 && e.layer() == e.activeProfile().startLayer);
+    feed(e, sysex(CMD_SET_SIDE, {SIDE_LEFT}));
+    Engine rebooted(hal);
+    rebooted.begin(0);
+    CHECK(rebooted.device().side == SIDE_LEFT && rebooted.device().sideAssigned);
+    CHECK(rebooted.profile(0).sens.onThreshold == 950);
+}
+
 static void testSysex() {
     MockHal hal;
     Engine e(hal);
@@ -297,7 +373,14 @@ static void testProfileMenu() {
     hal.out.clear();
     hit(e, padAt(SIDE_RIGHT, 0, 2), 800, t);        // top row, third pad -> profile 3
     CHECK(e.device().active == 2);
-    for (auto &m : hal.out) CHECK(m[0] == 0xF0);     // no notes, only the EV_PROFILE event
+    // The menu pad sends no Note On. Profile selection releases the two
+    // momentary buttons using their old bindings before replacing the profile.
+    CHECK(hal.out.size() == 3);
+    for (int button = 1; button <= 2; ++button) {
+        const auto x = e.profile(0).ctl[CTL_BUTTON0 + button];
+        CHECK(hal.out[button - 1] == std::vector<uint8_t>({uint8_t(0x80 | x.channel), x.number, 0}));
+    }
+    CHECK(hal.last()[4] == EV_PROFILE);
     e.buttonEvent(2, false, 0);
     CHECK(!e.menuOpen());
 }
@@ -661,6 +744,7 @@ int main(int argc, char **argv) {
     testKnobs();
     testButtonsAndToggle();
     testFeedbackLeds();
+    testLiveProfileAndMidiState();
     testSysex();
     testMonitorAndIdentify();
     testProfileMenu();

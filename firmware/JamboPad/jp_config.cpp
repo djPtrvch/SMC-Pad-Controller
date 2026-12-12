@@ -125,7 +125,7 @@ void serializeDevice(const Device &d, uint8_t *o) {
     o[2] = d.active;
     o[3] = d.thru;
     o[4] = d.controlsOut;
-    o[5] = d.ble;
+    o[5] = (d.ble ? 1 : 0) | (d.sideAssigned ? 2 : 0);
 }
 
 bool deserializeDevice(const uint8_t *in, Device &d) {
@@ -134,7 +134,8 @@ bool deserializeDevice(const uint8_t *in, Device &d) {
     d.active = in[2] < PROFILES ? in[2] : 0;
     d.thru = in[3] <= THRU_ALL ? in[3] : (uint8_t)THRU_CLOCK;
     d.controlsOut = in[4] ? 1 : 0;
-    d.ble = in[5] ? 1 : 0;
+    d.ble = in[5] & 1;
+    d.sideAssigned = in[5] & 2;
     return true;
 }
 
@@ -269,6 +270,7 @@ void defaultDevice(Device &d) {
     d.thru = THRU_CLOCK;
     d.controlsOut = 0;
     d.ble = 1;
+    d.sideAssigned = false;
 }
 
 static void customLayer(Profile &p, Side side, int L, uint8_t ch, uint8_t idle, uint8_t host) {

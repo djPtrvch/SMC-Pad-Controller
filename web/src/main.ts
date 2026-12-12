@@ -1,5 +1,5 @@
 // JamboPad configurator: tabs, header with SAVE, status line.
-import { Tab, anyUnsaved, app, changed, onChange, run } from './state';
+import { Tab, anyUnsaved, app, changed, onChange, run, saveProfiles } from './state';
 import { fitText, h, segmented } from './ui/dom';
 import { lang, setLang, translateTree } from './i18n';
 import { devicePage } from './ui/devicepage';
@@ -26,9 +26,9 @@ function header(): HTMLElement {
     h('div', { class: 'status' }, status),
     app.units.some((u) => u.dev) ? h('button', {
       class: unsaved ? 'primary' : '',
-      disabled: !unsaved,
+      disabled: !unsaved || !!app.busy,
       onclick: () => run('save', async () => {
-        for (const u of app.units) if (u.dev && u.unsaved) { await u.dev.save(); u.unsaved = false; }
+        for (const u of app.units) await saveProfiles(u);
       }),
     }, unsaved ? 'SAVE' : 'SAVED') : null,
   );

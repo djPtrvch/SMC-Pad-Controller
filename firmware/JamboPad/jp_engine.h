@@ -17,6 +17,9 @@ public:
     virtual int storeWrite(int key, const void *buf, int len) = 0;
     virtual void enterBootloader() = 0;                         // does not return on the device
     virtual void setBluetooth(bool on) = 0;                     // advertise or not (drops a connection)
+#ifdef JAMBO_FACTORY_005
+    virtual void setSide(Side side) = 0;
+#endif
 };
 
 // SysEx: F0 7D 4A 50 <command> <data...> F7 (docs/sysex.md)
@@ -94,9 +97,9 @@ private:
     bool menuPad[PADS] = {};        // pressed while the profile menu was open: no MIDI
 
     bool btnDown[BUTTONS] = {};
-    bool toggled[CONTROLS] = {};
-    uint8_t hostVal[CONTROLS] = {};
-    bool hostSeen[CONTROLS] = {};
+    bool btnSent[BUTTONS] = {};
+    bool toggled[CTL_KNOB0] = {};
+    uint8_t hostVal[CTL_KNOB0] = {};
     uint8_t knobVal[KNOBS] = {};
     uint32_t rgbOverride[PADS] = {};
     bool rgbOverrideOn[PADS] = {};
@@ -119,6 +122,7 @@ private:
     Parser parser[PORTS];
 
     void applyActive();
+    void prepareProfileChange(const Profile *next = nullptr);
     void applyKeys();
     void resetKnobs();
     void loadAll();

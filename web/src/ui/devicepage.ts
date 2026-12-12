@@ -2,9 +2,9 @@ import { t } from '../i18n';
 // DEVICE: connect the pads (Web MIDI) or virtual ones, each unit's side and MIDI OUT, firmware.
 import { Device, DeviceError, SettingsServiceMissing, type PortPair, bluetoothLink, bluetoothSupported, midiLink, midiPorts, midiSupported, usbSupported } from '../device';
 import { DfuDevice } from '../dfu';
-import { PROFILES, Side, THRU_MODES } from '../protocol';
+import { PROFILES, Side, THRU_MODES, type Hello } from '../protocol';
 import { SimDevice } from '../sim';
-import { Unit, app, attach, changed, detach, run, sideConflict, sideOccupied, swapSides } from '../state';
+import { Unit, app, attach, changed, detach, flushProfiles, run, sideConflict, sideOccupied, swapSides } from '../state';
 import { field, h, pickFile, segmented, toggle } from './dom';
 import { installSection } from './install';
 import {
@@ -13,6 +13,7 @@ import {
 } from './factory-install';
 
 const ui = {
+  sideSetup: new Map<Device, Hello>(),
   ports: [] as PortPair[],
   scanned: false,
   usbStatus: '',
@@ -23,18 +24,40 @@ const ui = {
   image: null as Uint8Array | null,
 };
 
+async function connectAndAssign(dev: Device) {
+  const hello = await dev.hello();
+  if (hello.sideAssigned === false || sideOccupied(hello.side)) {
+    ui.sideSetup.set(dev, hello);
+    dev.onDisconnect = () => { ui.sideSetup.delete(dev); changed(); };
+    return;
+  }
+  await attach(dev, null, hello);
+  const unit = app.units.find(u => u.dev === dev);
+  if (unit) await rememberSettingsController(unit);
+}
+
+async function assignSide(dev: Device, hello: Hello, side: Side) {
+  if (sideOccupied(side)) throw new Error(sideConflict(side));
+  await dev.setSide(side);
+  await attach(dev, null, { ...hello, side, sideAssigned: true });
+  ui.sideSetup.delete(dev);
+  const unit = app.units[side];
+  await rememberSettingsController(unit);
+}
+
 async function scan() {
   ui.ports = await midiPorts();
   ui.scanned = true;
 }
 
 async function connect(inputId: string) {
+  if ([...ui.sideSetup.keys()].some(dev => dev.link.midiInputId === inputId)) return;
   const pair = ui.ports.find((p) => p.input.id === inputId);
   if (!pair || pair.input.state === 'disconnected' || pair.output.state === 'disconnected')
     throw new Error('the port is gone');
   const dev = new Device(midiLink(pair));
   try {
-    await attach(dev, null);
+    await connectAndAssign(dev);
   } catch (e) {
     dev.close();
     if (!(e instanceof DeviceError) || e.message !== 'no answer from the device') throw e;
@@ -71,6 +94,7 @@ function connectBluetooth(previous?: BluetoothDevice) {
         await rememberSettingsController(existing);
         return;
       }
+      if ([...ui.sideSetup.keys()].some(dev => dev.link.bluetoothDevice?.id === selected.id)) return;
       let link;
       try {
         link = await bluetoothLink(selected, true);
@@ -84,7 +108,7 @@ function connectBluetooth(previous?: BluetoothDevice) {
       }
       const dev = new Device(link);
       try {
-        await attach(dev, null);
+        await connectAndAssign(dev);
       } catch (error) {
         dev.close();
         if (error instanceof DeviceError && error.message === 'no answer from the device') {
@@ -92,8 +116,6 @@ function connectBluetooth(previous?: BluetoothDevice) {
         }
         throw error;
       }
-      const unit = app.units.find(u => u.dev === dev);
-      if (unit) await rememberSettingsController(unit);
     } finally {
       app.connectingBluetooth = false;
     }
@@ -143,9 +165,36 @@ function unitCard(u: Unit): HTMLElement {
   const previous = u.reconnectBluetooth;
   return h('section', { class: 'card' }, h('h2', {}, name),
     h('p', {}, online ? `${u.dev!.link.name} · ${t('Firmware version')} ${online.fw}` : 'Not connected'),
-    online ? h('button', { disabled: !!u.dev?.link.bluetoothDevice && factoryBluetoothBusy(), onclick: () => detach(u) }, 'DISCONNECT') :
+    online ? h('div', { class: 'row' },
+      h('button', { disabled: !!app.busy || factoryBluetoothBusy() || sideOccupied(1 - u.side),
+        onclick: () => run('side', () => moveSide(u, (1 - u.side) as Side)) }, 'CHANGE SIDE'),
+      h('button', { disabled: !!u.dev?.link.bluetoothDevice && factoryBluetoothBusy(), onclick: () => detach(u) }, 'DISCONNECT')) :
       previous ? h('button', { disabled: factoryBluetoothBusy() || !!app.busy || app.connectingBluetooth,
         onclick: () => connectBluetooth(previous) }, 'RECONNECT BLUETOOTH') : null);
+}
+
+async function moveSide(u: Unit, side: Side) {
+  if (sideOccupied(side)) throw new Error(sideConflict(side));
+  const dev = u.dev;
+  if (!dev || !u.hello) return;
+  await dev.setSide(side);
+  if (u.dev !== dev) return;
+  u.hello.side = side;
+  u.hello.sideAssigned = true;
+  if (u.sim) u.sim.side = side;
+  const destination = app.units[side];
+  if (destination.sim || destination.reconnectBluetooth) detach(destination);
+  swapSides(u);
+  const moved = app.units[side];
+  if (confirm(t('Load the JAMbo layout for this side into all 4 profiles of this unit? (Its profiles are replaced.)'))) {
+    await flushProfiles(dev);
+    await dev.factoryReset();
+    for (let i = 0; i < PROFILES; i++) moved.profiles[i] = await dev.getProfile(i);
+    moved.hello!.active = 0;
+    moved.editing = 0;
+    moved.layer = moved.profiles[0].startLayer;
+    moved.unsaved = false;
+  }
 }
 
 function unitSettings(u: Unit): HTMLElement | null {
@@ -153,28 +202,6 @@ function unitSettings(u: Unit): HTMLElement | null {
   const hello = u.hello;
   return h('div', {},
     h('h3', {}, u.side === Side.LEFT ? 'LEFT UNIT' : 'RIGHT UNIT'),
-    field('SIDE', segmented(['RIGHT', 'LEFT'], hello.side, (v) => run('side', async () => {
-      if (v === hello.side) return;
-      if (sideOccupied(v as Side)) throw new Error(sideConflict(v as Side));
-      const dev = u.dev;
-      if (!dev) return;
-      await dev.setSide(v as Side);
-      if (u.dev !== dev) return;
-      hello.side = v as Side;
-      if (u.sim) u.sim.side = v as Side;
-      const destination = app.units[v as Side];
-      if (destination.sim || destination.reconnectBluetooth) detach(destination);
-      swapSides(u);
-      const moved = app.units[v as Side];
-      if (confirm(t('Load the JAMbo layout for this side into all 4 profiles of this unit? (Its profiles are replaced.)'))) {
-        await moved.dev!.factoryReset();
-        for (let i = 0; i < PROFILES; i++) moved.profiles[i] = await moved.dev!.getProfile(i);
-        moved.hello!.active = 0;
-        moved.editing = 0;
-        moved.layer = moved.profiles[0].startLayer;
-        moved.unsaved = false;
-      }
-    })), 'LEFT: turned by 180°, to the left of the other unit'),
     toggle('BLUETOOTH', !!hello.ble, (v) => {
       if (!v && u.dev!.link.bluetoothDevice && !confirm(t('This connection is Bluetooth: switching it off disconnects. Go on?'))) return;
       run('bluetooth', async () => {
@@ -202,7 +229,7 @@ function unitSettings(u: Unit): HTMLElement | null {
 }
 
 export function devicePage(): HTMLElement {
-  const used = new Set(app.units.map((u) => u.dev?.link.midiInputId));
+  const used = new Set([...app.units.map(u => u.dev), ...ui.sideSetup.keys()].map(dev => dev?.link.midiInputId));
   const free = ui.ports.filter((p) => !used.has(p.input.id) && p.input.state !== 'disconnected' && p.output.state !== 'disconnected');
   const connectionDisabled = factoryBluetoothBusy() || !!app.busy || app.connectingBluetooth;
   const connection = h('section', { class: 'card' },
@@ -214,6 +241,17 @@ export function devicePage(): HTMLElement {
         onclick: () => connectBluetooth() }, 'CONNECT BLUETOOTH'),
     ),
     ui.usbStatus ? h('p', { role: 'status' }, ui.usbStatus) : null,
+    ...[...ui.sideSetup].map(([dev, hello]) => h('div', { class: 'card' },
+      h('p', {}, `${dev.link.name} · ${hello.fw}`),
+      h('p', {}, 'Choose the controller side'),
+      h('div', { class: 'row' },
+        ...[Side.LEFT, Side.RIGHT].map(side => h('button', {
+          disabled: connectionDisabled || sideOccupied(side),
+          onclick: () => run('side', () => assignSide(dev, hello, side)),
+        }, side === Side.LEFT ? 'LEFT UNIT' : 'RIGHT UNIT')),
+        h('button', { disabled: connectionDisabled, onclick: () => {
+          ui.sideSetup.delete(dev); dev.close(); changed();
+        } }, 'CANCEL')))),
   );
 
   const manual = h('div', {},

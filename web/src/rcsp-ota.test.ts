@@ -198,6 +198,40 @@ it('fails the transfer if the loader asks for bytes outside the image', async ()
   }
 })
 
+it('resumes automatically with the previously authorized and verified loader', async () => {
+  const loader = { id: 'loader-device' }
+  const requestDevice = vi.fn()
+  vi.stubGlobal('localStorage', { getItem: () => loader.id, setItem: vi.fn() })
+  vi.stubGlobal('navigator', { bluetooth: { requestDevice, getDevices: async () => [loader] } })
+  const chooser = vi.fn()
+  await transferUfw(controller, Uint8Array.of(10, 20, 30, 40), vi.fn(), vi.fn(), chooser)
+  expect(mocks.resumed).toEqual([loader.id])
+  expect(mocks.starts).toBe(1)
+  expect(requestDevice).not.toHaveBeenCalled()
+  expect(chooser.mock.calls.every(([select]) => !select)).toBe(true)
+})
+
+it('can identify a single stock-name loader granted in an older configurator', async () => {
+  const loader = { id: 'loader-device', name: 'SMC Pad' }
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() })
+  vi.stubGlobal('navigator', { bluetooth: { getDevices: async () => [controller, loader] } })
+  await transferUfw(controller, Uint8Array.of(10, 20, 30, 40), vi.fn(), vi.fn(), vi.fn())
+  expect(mocks.resumed).toEqual([loader.id])
+})
+
+it('falls back to the chooser if the authorized loader is a different controller', async () => {
+  const another = { id: 'another-device' }
+  const loader = { id: 'loader-device' }
+  vi.stubGlobal('localStorage', { getItem: () => another.id, setItem: vi.fn() })
+  vi.stubGlobal('navigator', { bluetooth: { requestDevice: async () => loader, getDevices: async () => [another] } })
+  const { transfer, ready } = startWithChooser()
+  expect(mocks.resumed).toEqual([])
+  expect(await (await ready)(true)).toBe(true)
+  await transfer
+  expect(mocks.startedPeers).toEqual([controller.id])
+  expect(mocks.resumed).toEqual([loader.id])
+})
+
 it('stops after initialization in read-only mode', async () => {
   const log = vi.fn()
   await diagnoseRcsp(controller, log)

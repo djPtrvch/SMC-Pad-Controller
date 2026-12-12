@@ -155,7 +155,8 @@ export class Device {
     const d = await this.request(CMD.HELLO, [], 800);
     if (d[3] !== FORMAT_VERSION) throw new DeviceError(`the pad has firmware ${d[0]}.${d[1]}.${d[2]} (format ${d[3]}): update it (DEVICE → FIRMWARE)`);
     if (d[4] !== Side.RIGHT && d[4] !== Side.LEFT) throw new DeviceError('Controller reported an invalid side');
-    return { fw: `${d[0]}.${d[1]}.${d[2]}`, format: d[3], side: d[4] as Side, active: d[5], profiles: d[6], thru: d[7], controlsOut: d[8], layer: d[9], ble: d[10] ?? 0 };
+    return { fw: `${d[0]}.${d[1]}.${d[2]}`, format: d[3], side: d[4] as Side, active: d[5], profiles: d[6], thru: d[7], controlsOut: d[8], layer: d[9], ble: d[10] ?? 0,
+      sideAssigned: d[11] === undefined ? undefined : d[11] === 1 };
   }
 
   async getProfile(i: number): Promise<Profile> {
@@ -234,8 +235,10 @@ export async function midiAccess(): Promise<MIDIAccess> {
 
 export interface PortPair { name: string; input: MIDIInput; output: MIDIOutput }
 
-function isSmcPort(port: MIDIPort) {
-  return /^SMC[ -]PAD(?:$|[^a-z0-9])/i.test(port.name ?? '');
+function padPortName(port: MIDIPort) {
+  const name = port.name ?? '';
+  if (/^SMC[ -]PAD(?:$|[^a-z0-9])/i.test(name)) return 'SMC-PAD';
+  return /^JAMboPAD(?: (?:LEFT|RIGHT))?(?=$|[^a-z0-9])/i.exec(name)?.[0];
 }
 
 function auxiliaryPort(port: MIDIPort) {
@@ -269,21 +272,24 @@ function masterReply(inputs: MIDIInput[], output: MIDIOutput) {
 export async function pairMidiPorts(inputs: MIDIInput[], outputs: MIDIOutput[]): Promise<PortPair[]> {
   const pairs: PortPair[] = [];
   // Factory 005 keeps three USB cables. The 0.8.x application uses cable 0 (Master) for SysEx and MIDI.
-  const smcInputs = inputs.filter(port => isSmcPort(port) && !auxiliaryPort(port));
-  const smcOutputs = outputs.filter(port => isSmcPort(port) && !auxiliaryPort(port));
-  if (smcInputs.length === 1 && smcOutputs.length === 1) {
-    pairs.push({ name: 'SMC-PAD', input: smcInputs[0], output: smcOutputs[0] });
-  } else {
-    for (const output of smcOutputs) {
-      const available = smcInputs.filter(input => !pairs.some(pair => pair.input === input));
-      if (!available.length) break;
-      const input = await masterReply(available, output);
-      if (input) pairs.push({ name: 'SMC-PAD', input, output });
+  const pads = new Set(outputs.map(padPortName).filter(name => name !== undefined));
+  for (const name of pads) {
+    const padInputs = inputs.filter(port => padPortName(port) === name && !auxiliaryPort(port));
+    const padOutputs = outputs.filter(port => padPortName(port) === name && !auxiliaryPort(port));
+    if (padInputs.length === 1 && padOutputs.length === 1) {
+      pairs.push({ name, input: padInputs[0], output: padOutputs[0] });
+    } else {
+      for (const output of padOutputs) {
+        const available = padInputs.filter(input => !pairs.some(pair => pair.input === input));
+        if (!available.length) break;
+        const input = await masterReply(available, output);
+        if (input) pairs.push({ name, input, output });
+      }
     }
   }
-  const otherOutputs = outputs.filter(port => !isSmcPort(port));
+  const otherOutputs = outputs.filter(port => !padPortName(port));
   const used = new Set<MIDIOutput>();
-  for (const input of inputs.filter(port => !isSmcPort(port))) {
+  for (const input of inputs.filter(port => !padPortName(port))) {
     const output = otherOutputs.find(o => !used.has(o) && o.name === input.name) ??
       otherOutputs.find(o => !used.has(o) && o.manufacturer === input.manufacturer);
     if (output) {

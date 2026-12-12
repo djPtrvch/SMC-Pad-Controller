@@ -10,6 +10,7 @@ from uuid import UUID
 
 ROOT = Path(__file__).resolve().parents[1]
 BOARD = Path("apps/spp_and_le/board/br25")
+VERSION = "0.8.4"
 
 
 def replace(text, old, new):
@@ -52,7 +53,42 @@ def main():
     ble = board / "ble_smcpad.c"
     text = replace(ble.read_text(), "ATT_CHARACTERISTIC_ae42_01_VALUE_HANDLE",
                    "ATT_CHARACTERISTIC_ae41_01_VALUE_HANDLE")
-    ble.write_text(replace(text, "buf[SINCO_MAX_PKT]", "buf[2048]"))
+    text = replace(text, "buf[SINCO_MAX_PKT]", "buf[2048]")
+    # A full profile (1,789 bytes) plus 90 RX ring headers can exceed 2 KiB.
+    text = replace(text, "BLE_RX_RING               2048", "BLE_RX_RING               4096")
+    # Retain the MIDI UUID and the JieLi manufacturer data. The complete name
+    # fits in the 31-byte scan response alongside the existing vendor field.
+    start = text.index("    const char *gap_name", text.index("static int make_set_adv_data(void)\n{"))
+    end = text.index("    if (offset > ADV_RSP_PACKET_MAX)", start)
+    text = text[:start] + text[end:]
+    rsp = "    if (offset > ADV_RSP_PACKET_MAX) {\n        puts(\"***rsp_data overflow!!!!!!"
+    name = ("    const char *gap_name = ble_comm_get_gap_name();\n"
+            "    offset += make_eir_packet_data(&buf[offset], offset, HCI_EIR_DATATYPE_COMPLETE_LOCAL_NAME,\n"
+            "                                   (void *)gap_name, strlen(gap_name));\n")
+    text = replace(text, rsp, name + rsp)
+    text = replace(text, "static int smcpad_event_packet_handler(int event, u8 *packet, u16 size, u8 *ext_param);",
+                   "extern const char *jp_device_name(void);\n"
+                   "static void adv_config_set(void);\n"
+                   "static int smcpad_event_packet_handler(int event, u8 *packet, u16 size, u8 *ext_param);")
+    text = replace(text, "    ble_comm_set_config_name(SMCPAD_DEVICE_NAME, 0);\n", "")
+    text = replace(text, "    ret |= make_set_adv_data();", "    ble_comm_set_config_name(jp_device_name(), 0);\n"
+                   "    ret |= make_set_adv_data();")
+    text = replace(text, "            con_handle = 0;\n            link_encrypted", "            con_handle = 0;\n"
+                   "            adv_config_set();\n            link_encrypted")
+    text = replace(text, "    ble_module_enable((u8)en);",
+                   "    if (en && !con_handle) adv_config_set();\n    ble_module_enable((u8)en);")
+    ble.write_text(text)
+
+    usb = args.sdk / "apps/common/device/usb/device/usb_midi.c"
+    text = replace(usb.read_text(), "void usb_midi_get_product_str(u8 *ptr)",
+                   "extern const char *jp_device_name(void);\n\nvoid usb_midi_get_product_str(u8 *ptr)")
+    text = replace(text, "ascii_to_usb_string(ptr, SMCPAD_USB_PRODUCT, 64);",
+                   "ascii_to_usb_string(ptr, jp_device_name(), 64);")
+    usb.write_text(text)
+    app = args.sdk / "apps/spp_and_le/examples/trans_data/app_spp_and_le.c"
+    text = replace(app.read_text(), "static void spple_app_start()\n{",
+                   "static void spple_app_start()\n{\n    extern void jp_init_identity(void);\n    jp_init_identity();")
+    app.write_text(text)
     header = board / "ble_smcpad.h"
     header.write_text(replace(header.read_text(), '"SMC-PAD"', '"JAMboPAD"'))
     mk = board / "Makefile"
@@ -84,13 +120,13 @@ def main():
                                 "-o", trimmed, "-mark", "ff"], check=True)
                 data = trimmed
             app.extend(data.read_bytes())
-    # Factory OTA's smaller code window, including the stock directory and cfg_tool.
-    if len(app) + 0x1120 + 0x360 > 0x25A00:
+    # The smaller stock code window also contains config.dat and md5.bin.
+    if (len(app) + 3) // 4 * 4 + 0x1120 + 0x360 + 0x180 + 0x40 > 0x25A00:
         raise ValueError("JAMboPAD exceeds the factory OTA code partition")
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "app.bin").write_bytes(app)
     (args.output / "manifest.json").write_text(json.dumps({
-        "version": "0.8.3", "sha256": hashlib.sha256(app).hexdigest(),
+        "version": VERSION, "sha256": hashlib.sha256(app).hexdigest(),
         "md5": hashlib.md5(app, usedforsecurity=False).hexdigest(),
     }) + "\n")
 

@@ -25,6 +25,8 @@ uint32_t ble_smcpad_connected(void);
 }
 
 namespace {
+volatile uint8_t reportedSide = jp::SIDE_RIGHT;
+
 class Board final : public jp::Hal {
     static constexpr uint16_t bluetoothMask = 1u << factory005::BluetoothButton;
     uint16_t lights = 0;
@@ -55,12 +57,25 @@ public:
         return syscfg_write(k, const_cast<void *>(b), n);
     }
     void setBluetooth(bool on) override { ble_smcpad_set_enabled(on); }
+    void setSide(jp::Side side) override { reportedSide = side; }
     // Factory OTA runs inside the active RCSP server. There is no DFU runtime.
     void enterBootloader() override { setBluetooth(true); }
 };
 Board *board;
 jp::Engine *engine;
 factory005::BluetoothPanel bluetoothPanel;
+}
+
+extern "C" void jp_init_identity() {
+    uint8_t data[jp::DEVICE_BYTES];
+    // Device config starts with the format byte and side. USB can enumerate
+    // before the engine loads the remaining settings.
+    reportedSide = syscfg_read(jp::STORE_DEVICE, data, sizeof data) == sizeof data &&
+        data[0] == jp::FORMAT_VERSION && data[1] == jp::SIDE_LEFT ? jp::SIDE_LEFT : jp::SIDE_RIGHT;
+}
+
+extern "C" const char *jp_device_name() {
+    return reportedSide == jp::SIDE_LEFT ? "JAMboPAD LEFT" : "JAMboPAD RIGHT";
 }
 
 extern "C" void jp_start(uint32_t now) {

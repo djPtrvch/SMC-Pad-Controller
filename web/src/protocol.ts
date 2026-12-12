@@ -354,4 +354,4 @@ export function parseSysex(m: Uint8Array): { cmd: number; data: Uint8Array } | n
   return { cmd: m[4], data: m.slice(5, m.length - 1) };
 }
 
-export interface Hello { fw: string; format: number; side: Side; active: number; profiles: number; thru: number; controlsOut: number; layer: number; ble: number }
+export interface Hello { fw: string; format: number; side: Side; active: number; profiles: number; thru: number; controlsOut: number; layer: number; ble: number; sideAssigned?: boolean }

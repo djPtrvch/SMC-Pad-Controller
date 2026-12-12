@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { BLE_CHAR, BLE_SERVICE, Device, DeviceDisconnected, bluetoothLink, chooseSettingsDevice, pairMidiPorts } from './device'
 import { versionBeforeOta } from './factory-device'
-import { CMD, EV, FORMAT_VERSION, REPLY, Side, sysex } from './protocol'
+import { CMD, EV, FORMAT_VERSION, REPLY, Side, parseSysex, sysex } from './protocol'
 import { connectRcsp } from './rcsp-gatt'
-import { app, attach, detach, releaseBluetoothSettings } from './state'
+import { app, attach, detach, profileEdited, releaseBluetoothSettings, saveProfiles } from './state'
 import { SimDevice } from './sim'
 
 afterEach(() => {
@@ -158,6 +158,38 @@ it('selects the named Master and leaves Private and MCP alone', async () => {
   expect(result).toEqual([{ name: 'SMC-PAD', input, output }])
   expect(privateOut.send).not.toHaveBeenCalled()
   expect(mcpOut.send).not.toHaveBeenCalled()
+})
+
+it('matches the LEFT and RIGHT product names without crossing their USB MIDI ports', async () => {
+  const left = midiInput('left', 'JAMboPAD LEFT')
+  const right = midiInput('right', 'JAMboPAD RIGHT')
+  const leftOut = midiOutput('left-out', left, 'JAMboPAD LEFT')
+  const rightOut = midiOutput('right-out', right, 'JAMboPAD RIGHT')
+  const aux = midiOutput('left-mcp', undefined, 'JAMboPAD LEFT MCP')
+  await expect(pairMidiPorts([left, right], [rightOut, leftOut, aux])).resolves.toEqual([
+    { name: 'JAMboPAD RIGHT', input: right, output: rightOut },
+    { name: 'JAMboPAD LEFT', input: left, output: leftOut },
+  ])
+  expect(aux.send).not.toHaveBeenCalled()
+})
+
+it('flushes all edited profiles before an immediate Save and saves the latest edit of each', async () => {
+  vi.stubGlobal('window', globalThis)
+  const sim = new SimDevice(Side.RIGHT)
+  const dev = new Device(sim)
+  await attach(dev, sim)
+  const right = app.units[Side.RIGHT]
+  const send = vi.spyOn(sim, 'send')
+  right.profiles[0].name = 'old'
+  profileEdited(right, 0)
+  right.profiles[1].name = 'second'
+  profileEdited(right, 1)
+  right.profiles[0].name = 'first'
+  profileEdited(right, 0)
+  await saveProfiles(right)
+  expect(send.mock.calls.map(([data]) => parseSysex(data)?.cmd)).toEqual([CMD.SET_PROFILE, CMD.SET_PROFILE, CMD.SAVE])
+  expect(sim.profiles.slice(0, 2).map(p => p.name)).toEqual(['first', 'second'])
+  expect(right.unsaved).toBe(false)
 })
 
 it('binds devices to their reported side and only releases the settings session for the OTA target', async () => {

@@ -8,7 +8,7 @@ Implementations: firmware/JamboPad/jp_engine.cpp, web/src/protocol.ts.
 
 | cmd | name | data | reply data |
 |---|---|---|---|
-| 01 | HELLO | — | status, fw major, minor, patch, format version, side, active profile, profile count, MIDI OUT thru, controls to MIDI OUT, layer, Bluetooth on |
+| 01 | HELLO | — | status, fw major, minor, patch, format version, side, active profile, profile count, MIDI OUT thru, controls to MIDI OUT, layer, Bluetooth on, optional side confirmed (factory 0.8.4+) |
 | 02 | GET_PROFILE | p | status, p, profile (packed, 1782 bytes) |
 | 03 | SET_PROFILE | p, profile (packed) | status, p — applied at once if p is active; kept in RAM until SAVE |
 | 04 | SAVE | — | status — writes the device settings and changed profiles to flash |
@@ -89,7 +89,7 @@ Aftertouch: (raw · gain/100 − threshold) · 127 / (full − threshold), 0..12
 
 ## Device settings (store key 30, 6 bytes)
 
-format version, side, active profile, MIDI OUT thru, controls to MIDI OUT, Bluetooth on (1 by default). Profiles — store keys 31–34.
+format version, side, active profile, MIDI OUT thru, controls to MIDI OUT, Bluetooth flags. Bit 0 is Bluetooth on (1 by default), bit 1 records an explicit side selection (factory 0.8.4+). Profiles — store keys 31–34.
 
 ## Geometry
 
