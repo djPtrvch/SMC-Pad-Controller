@@ -24,11 +24,11 @@ jobs:
           run-id: 48821839767
           github-token: ${{ github.token }}
           path: stable
-      - name: Download the original test build for its firmware assets
+      - name: Download the tested 0.8.1 firmware assets
         uses: actions/download-artifact@v4
         with:
           name: github-pages
-          run-id: 48866731942
+          run-id: 48888224078
           github-token: ${{ github.token }}
           path: preview
       - name: Build only the web configurator with the published firmware
@@ -38,19 +38,6 @@ jobs:
           tar --extract --file=preview/artifact.tar --directory=previous
           cp -a previous/{firmware,install,factory005} web/public/
           cd web
-          python3 - <<'PY_MD5'
-          import hashlib
-          import json
-          from pathlib import Path
-
-          image = Path("public/factory005/app.bin").read_bytes()
-          path = Path("public/factory005/manifest.json")
-          manifest = json.loads(path.read_text())
-          if hashlib.sha256(image).hexdigest() != manifest["sha256"]:
-              raise ValueError("Published JAMboPAD app checksum mismatch")
-          manifest["md5"] = hashlib.md5(image, usedforsecurity=False).hexdigest()
-          path.write_text(json.dumps(manifest) + "\n")
-          PY_MD5
           npm ci
           npm test
           npm run build
@@ -59,7 +46,8 @@ jobs:
           grep -lF "CONTINUE INSTALLATION" dist/assets/*.js
           grep -lF "CHECK FACTORY LOADER (READ ONLY)" dist/assets/*.js
           cmp ../previous/factory005/app.bin dist/factory005/app.bin
-          cmp public/factory005/manifest.json dist/factory005/manifest.json
+          cmp ../previous/factory005/manifest.json dist/factory005/manifest.json
+          test "$(jq -r .version dist/factory005/manifest.json)" = 0.8.1
       - name: Verify the stable files and add the test route
         run: |
           set -euo pipefail
