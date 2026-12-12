@@ -1,19 +1,20 @@
 import { connectRcsp } from './rcsp-gatt'
 import { chooseBluetoothDevice } from './device'
 import { withBleDeadline } from './ble-deadline'
-import { advertisedLoader, loaderAdvertisement, sameController, type LoaderIdentity } from './rcsp-loader'
+import { loaderAdvertisement, sameController, type LoaderIdentity } from './rcsp-loader'
 import { readStock005 } from './stock-image'
 import { isDiagnosticPacket, rcspTrace, type OtaLog } from './rcsp-trace'
-import { BluetoothDevice as Peer, OTAWrapper, OtaConfig, OtaLog as sdkLog } from './vendor/jieli/jl_ota_2.2.0_ota.esm.js'
+import { BluetoothDevice as Peer, OTAWrapper, OtaConfig, OtaError, OtaLog as sdkLog, type OTAUpgradeCallback } from './vendor/jieli/jl_ota_2.2.0_ota.esm.js'
 
 // The caller verifies the target, image, and recovery path before starting.
 // The updater requests UFW file ranges. Sending the two sections unsolicited
 // would bypass the controller's bootloader selection and flow control.
 type Progress = (percent: number, reconnecting?: boolean) => void
 
-type ChooseLoader = (select: ((unfiltered?: boolean) => Promise<void>) | null) => void
+export type SelectLoader = (unfiltered?: boolean) => Promise<boolean>
+type ChooseLoader = (select: SelectLoader | null, cancel?: () => void) => void
 type RecoveryMode = { mandatoryUpgradeFlag: number; isNeedBootLoader: boolean; isSupportDoubleBackup: boolean }
-type Transfer = { image: Uint8Array; progress: Progress; chooseLoader: ChooseLoader; recovery?: true }
+type Transfer = { image: Uint8Array; progress: Progress; chooseLoader: ChooseLoader; direct?: 'stock' | 'jambopad' }
 
 export function isStockRecoveryLoader(mode?: RecoveryMode) {
   // SDK Rt() takes the direct E3 path only after checking these two flags.
@@ -21,13 +22,18 @@ export function isStockRecoveryLoader(mode?: RecoveryMode) {
 }
 
 export function isStockRecoveryName(name?: string) {
-  return /^SMC[ -]PAD$/i.test(name ?? '')
+  return /^(?:SMC[ -]PAD|JAMboPAD)(?: [LR])?$/i.test(name?.trim() ?? '')
 }
 
 export async function restoreStockFromLoader(device: BluetoothDevice, file: Blob, progress: Progress, log: OtaLog) {
   if (!isStockRecoveryName(device.name)) throw new Error('Select the SMC Pad factory loader')
   const image = await readStock005(file)
-  await runRcsp(device, { image, progress, chooseLoader: () => {}, recovery: true }, log)
+  await runRcsp(device, { image, progress, chooseLoader: () => {}, direct: 'stock' }, log)
+}
+
+export async function installFromFactoryLoader(device: BluetoothDevice, image: Uint8Array, progress: Progress, log: OtaLog) {
+  if (!isStockRecoveryName(device.name)) throw new Error('Select the SMC Pad factory loader')
+  await runRcsp(device, { image, progress, chooseLoader: () => {}, direct: 'jambopad' }, log)
 }
 
 export async function transferUfw(device: BluetoothDevice, image: Uint8Array, progress: Progress, log: OtaLog, chooseLoader: ChooseLoader) {
@@ -52,14 +58,16 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
     if (message.startsWith('升级异常闪退')) log('SDK caught an exception inside startOTA')
   } })
   let peer = new Peer(device.id)
-  let validatingLoader = transfer?.recovery === true
+  let validatingLoader = !!transfer?.direct
+  let waitingForLoader = false
+  let sdkReconnectExpired = false
   const bytes = transfer?.image.slice()
   let channel: Awaited<ReturnType<typeof connectRcsp>> | undefined
   let active = true
-  const discovery = new AbortController()
   let rejectTransfer: (reason: Error) => void = () => {}
   const failed = new Promise<never>((_, reject) => { rejectTransfer = reject })
-  const fail = (reason: unknown) => rejectTransfer(new Error(String(reason)))
+  let rejectCandidate: ((reason: Error) => void) | undefined
+  const fail = (reason: unknown) => (rejectCandidate ?? rejectTransfer)(new Error(String(reason)))
   const abort = () => fail(signal?.reason)
   signal?.addEventListener('abort', abort, { once: true })
   const sdk = new OTAWrapper({
@@ -67,19 +75,28 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
     isInnerReconnect: () => false,
     sanDevice: () => {}, // The SDK also calls this during successful cleanup.
     connectDevice: () => fail('Unexpected connection request'),
-    disconnectDevice: () => channel?.close(),
+    disconnectDevice: () => {
+      if (!waitingForLoader || !sdkReconnectExpired) channel?.close()
+    },
     sendData: (recipient, data) => {
-      if (!active) return
+      if (!active || (waitingForLoader && !validatingLoader)) return
       if (!channel || recipient.deviceId !== peer.deviceId) return fail('RCSP peer disconnected')
       if ((!transfer || validatingLoader) && !isDiagnosticPacket(data)) {
         return fail('Read-only RCSP initialization blocked an unexpected outgoing packet')
       }
       trace.send(data)
-      void channel.send(data).catch(fail)
+      const sender = peer
+      void channel.send(data).catch(error => {
+        if (peer === sender && (!waitingForLoader || validatingLoader)) fail(error)
+      })
     },
   })
   const closeChannel = () => channel?.close()
-  const timer = setTimeout(() => fail('Factory OTA timed out'), 8 * 60 * 1000)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  function armTransferTimeout() {
+    timer = setTimeout(() => rejectTransfer(new Error('Factory OTA timed out')), 8 * 60 * 1000)
+  }
+  armTransferTimeout()
   const pause = () => new Promise(resolve => setTimeout(resolve, 250))
   async function attach(selected = device, signal?: AbortSignal) {
     const candidate = new Peer(selected.id)
@@ -95,6 +112,7 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
       log('GATT connection closed')
       if (active) sdk.onConnectStateDisconnect(candidate)
     }, log, inspectServices, signal)
+    if (signal?.aborted) { next.close(); signal.throwIfAborted() }
     if (!active) { next.close(); throw new Error('Transfer ended') }
     channel = next
     trace.stage('SDK authentication and target information')
@@ -102,6 +120,7 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
     const deadline = Date.now() + 10000
     while (active && channel && Date.now() < deadline) {
       if (await sdk.isRCSPInit(candidate)) {
+        signal?.throwIfAborted()
         const info = sdk.getDeviceInfo?.(candidate)
         log(`RCSP initialized${info ? ` · bootloader needed=${info.isNeedBootLoader} · mandatory upgrade=${info.mandatoryUpgradeFlag} · dual bank=${info.isSupportDoubleBackup} · send MTU=${info.sendMtu} · receive MTU=${info.receiveMtu}` : ''}`)
         return info
@@ -116,21 +135,28 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
       log('Read-only check complete. Update mode and firmware transfer were not requested.')
       return { info: initialInfo, authenticated }
     }
-    if (transfer.recovery) {
+    if (transfer.direct) {
       if (!authenticated || !isStockRecoveryLoader(initialInfo)) {
-        throw new Error('Stock recovery requires an authenticated single-bank mandatory loader')
+        throw new Error('Direct OTA requires an authenticated single-bank mandatory loader')
       }
       validatingLoader = false
-      log('Confirmed mandatory loader; sending original SMC-PAD_005 UFW directly')
+      log(transfer.direct === 'stock' ? 'Confirmed mandatory loader; sending original SMC-PAD_005 UFW directly'
+        : 'Confirmed mandatory loader; sending the verified JAMboPAD UFW directly')
     }
     const { progress } = transfer
     trace.stage('Calling SDK startOTA (BLE, legacy reboot mode)')
     log(`Verified UFW available · ${bytes.length} B`)
-    let started = false
     let firstRead = true
     let lastProgress = ''
     await new Promise<void>((resolve, reject) => {
-      sdk.startOTA(peer, new OtaConfig(), {
+      let started = false
+      let startedInLoader = !!transfer.direct
+      function start() {
+        started = false
+        sdk.startOTA(peer, new OtaConfig(), callbacks)
+        if (!started) reject(new Error('SDK returned without starting OTA'))
+      }
+      const callbacks: OTAUpgradeCallback = {
         onStartOTA() {
           started = true
           trace.stage('SDK started OTA; requesting update file information')
@@ -138,7 +164,7 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
         onExecuteDisconnectDevice() { log('SDK requested transport disconnect') },
         onRCSPInit(_, ok) { log(`SDK RCSP init callback: ${ok}`) },
         onNeedReconnect: (info, callback) => {
-          if (transfer.recovery) {
+          if (startedInLoader) {
             reject(new Error('Unexpected loader transition during direct recovery'))
             return
           }
@@ -150,41 +176,12 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
           const advertisement = loaderAdvertisement(identity)
           let selecting = false
           let resumed = false
-          async function resume(selected: BluetoothDevice, matchedAdvertisement: boolean, automatic = false) {
-            closeChannel()
-            validatingLoader = true
-            try {
-              // A pending browser GATT call must not hold the user in an automatic attempt.
-              const target = automatic
-                ? await withBleDeadline(12000, trace.phase, signal => attach(selected, signal))
-                : await attach(selected)
-              if (!active) return
-              if (!authenticated || target?.mandatoryUpgradeFlag !== 1)
-                throw new Error('Selected device did not authenticate in OTA loader mode')
-              if (!matchedAdvertisement && !sameController(device.id, selected.id, identity, target))
-                throw new Error('Selected loader does not match the original controller')
-              validatingLoader = false
-              resumed = true
-              transfer!.chooseLoader(null)
-              trace.stage('Verified loader identity and mandatory OTA mode; resuming the existing transfer')
-              progress(0)
-              firstRead = true
-              callback.onResult(peer.deviceId)
-            } catch (error) {
-              closeChannel()
-              if (active) throw error
-            } finally {
-              validatingLoader = false
-            }
-          }
-          function offerChooser() {
-            if (!active || resumed) return
-            trace.stage(`waiting for OTA loader selection · advertisement filter=${!!advertisement}`)
-            transfer!.chooseLoader(select)
-            progress(0, true)
-          }
-          async function select(unfiltered = false) {
-            if (!active || selecting) return
+          // Keep the image and identity while the user searches. The SDK has its own 80 s reconnect timer.
+          clearTimeout(timer)
+          waitingForLoader = true
+          trace.stage(`waiting for OTA loader selection · advertisement filter=${!!advertisement}`)
+          transfer.chooseLoader(async (unfiltered = false) => {
+            if (!active || selecting || resumed) return false
             selecting = true
             try {
               const filter = unfiltered ? undefined : advertisement
@@ -192,21 +189,52 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
                 filters: [{ manufacturerData: [filter] }],
                 optionalServices: [0xae00],
               } : { acceptAllDevices: true, optionalServices: [0xae00] })
-              if (!selected || !active) return
-              await resume(selected, !!filter)
+              if (!selected || !active) return false
+              closeChannel()
+              validatingLoader = true
+              const candidate = new AbortController()
+              try {
+                const target = await withBleDeadline(12000, trace.phase, async signal => {
+                  const failedCandidate = new Promise<never>((_, reject) => { rejectCandidate = reject })
+                  signal.addEventListener('abort', () => candidate.abort(), { once: true })
+                  return Promise.race([failedCandidate, attach(selected, candidate.signal)])
+                })
+                if (!active) return false
+                if (!authenticated || target?.mandatoryUpgradeFlag !== 1)
+                  throw new Error('Selected device did not authenticate in OTA loader mode')
+                if (!filter && !sameController(device.id, selected.id, identity, target))
+                  throw new Error('Selected loader does not match the original controller')
+                if (sdkReconnectExpired && !isStockRecoveryLoader(target))
+                  throw new Error('Direct OTA requires an authenticated single-bank mandatory loader')
+              } catch (error) {
+                candidate.abort()
+                closeChannel()
+                if (active) throw error
+                return false
+              } finally {
+                rejectCandidate = undefined
+                validatingLoader = false
+              }
+              resumed = true
+              waitingForLoader = false
+              transfer.chooseLoader(null)
+              armTransferTimeout()
+              progress(0)
+              firstRead = true
+              if (sdkReconnectExpired) {
+                trace.stage('Continuing directly in the verified loader after the SDK reconnect expired')
+                startedInLoader = true
+                start()
+              } else {
+                trace.stage('Verified loader identity and mandatory OTA mode; resuming the existing transfer')
+                callback.onResult(peer.deviceId)
+              }
+              return true
             } finally {
               selecting = false
             }
-          }
-          if (!advertisement || typeof device.watchAdvertisements !== 'function') {
-            offerChooser()
-            return
-          }
-          trace.stage('Looking for the recognised OTA loader using the existing Bluetooth permission')
+          }, () => reject(new Error('Stopped waiting for the factory loader')))
           progress(0, true)
-          void advertisedLoader(device, advertisement, discovery.signal).then(async found => {
-            if (active && found) await resume(device, true, true)
-          }).catch(error => log(`Automatic loader reconnect: ${error}`)).finally(offerChooser)
         },
         onReadData: (offset, size) => {
           if (firstRead) {
@@ -228,9 +256,16 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
         },
         onStopOTA: () => { log('SDK reported OTA completion'); resolve() },
         onCancelOTA: () => reject(new Error('OTA cancelled')),
-        onError: (code, message) => reject(new Error(`OTA ${code}: ${message}`)),
-      })
-      if (!started) reject(new Error('SDK returned without starting OTA'))
+        onError: (code, message) => {
+          if (waitingForLoader && code === OtaError.ERR_OTA_RECONNECT_DEVICE_TIMEOUT) {
+            sdkReconnectExpired = true
+            trace.stage('SDK reconnect window expired; manual selection remains available for direct OTA')
+            return
+          }
+          reject(new Error(`OTA ${code}: ${message}`))
+        },
+      }
+      start()
     })
   }
   try {
@@ -242,7 +277,6 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
     clearTimeout(timer)
     signal?.removeEventListener('abort', abort)
     active = false
-    discovery.abort()
     transfer?.chooseLoader(null)
     channel?.close()
     sdk.release()

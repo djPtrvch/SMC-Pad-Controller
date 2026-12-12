@@ -11,6 +11,7 @@ export interface Link {
   isConnected?(): boolean;
   onDisconnect?: () => void;
   send(bytes: Uint8Array): void | Promise<void>;
+  sendConfirmed?(bytes: Uint8Array): Promise<void>;
   onMessage: ((bytes: Uint8Array) => void) | null;
   close(): void;
 }
@@ -112,21 +113,34 @@ export class Device {
           reject(new DeviceDisconnected());
           return;
         }
-        const timer = window.setTimeout(() => {
+        const onTimeout = () => {
           this.waiting.delete(cmd);
           if (request.identifyEventSeen) resolve(new Uint8Array());
           else reject(new DeviceTimeout('no answer from the device'));
-        }, timeoutMs);
-        const request = { resolve, reject, timer, acceptIdentifyEvent: cmd === CMD.IDENTIFY && data[0] === 1, identifyEventSeen: false };
+        };
+        const request = { resolve, reject, timer: window.setTimeout(onTimeout, timeoutMs),
+          acceptIdentifyEvent: cmd === CMD.IDENTIFY && data[0] === 1, identifyEventSeen: false };
         this.waiting.set(cmd, request);
         const writeFailed = (error: unknown) => {
           if (this.waiting.get(cmd) !== request) return;
           this.waiting.delete(cmd);
-          clearTimeout(timer);
+          clearTimeout(request.timer);
           reject(error);
         };
         try {
-          void Promise.resolve(this.link.send(sysex(cmd, data))).catch(writeFailed);
+          const bytes = sysex(cmd, data);
+          // Keep profile/MIDI writes on the existing transport. Identify can use an ATT Write Response
+          // as well as the firmware's own SysEx ACK on the factory settings characteristic.
+          if (cmd === CMD.IDENTIFY && this.link.sendConfirmed) {
+            void this.link.sendConfirmed(bytes).then(() => {
+              if (this.waiting.get(cmd) !== request) return;
+              // Give the distinct firmware ACK its response window after the ATT write completes.
+              clearTimeout(request.timer);
+              request.timer = window.setTimeout(onTimeout, timeoutMs);
+            }, writeFailed);
+          } else {
+            void Promise.resolve(this.link.send(bytes)).catch(writeFailed);
+          }
         } catch (error) {
           writeFailed(error);
         }
@@ -372,49 +386,54 @@ export async function bluetoothLink(dev: BluetoothDevice): Promise<Link> {
     }
   };
   async function openSettings(signal: AbortSignal): Promise<Link> {
-  signal.addEventListener('abort', close, { once: true });
-  if (!gatt.connected) await gatt.connect();
-  signal.throwIfAborted();
-  connectedOnce = true;
-  checkConnected();
-  stage = 'discovering JAMboPAD settings service';
-  const service = await gatt.getPrimaryService(BLE_SERVICE);
-  signal.throwIfAborted();
-  checkConnected();
-  const ch = await service.getCharacteristic(BLE_CHAR);
-  signal.throwIfAborted();
-  checkConnected();
-  notification = ch;
-  ch.addEventListener('characteristicvaluechanged', onNotify);
-  stage = 'enabling JAMboPAD settings notifications';
-  await ch.startNotifications();
-  signal.throwIfAborted();
-  checkConnected();
-  let queue = Promise.resolve();
-  link = {
-    name: dev.name ?? 'JAMboPAD (Bluetooth)',
-    bluetoothDevice: dev,
-    isConnected: () => open && gatt.connected,
-    onMessage: null,
-    send(bytes) {
-      const sent = queue.then(async () => {
-        for (let i = 0; i < bytes.length; i += 20) {
-          checkConnected();
-          try {
-            await ch.writeValueWithoutResponse(bytes.slice(i, i + 20));
+    signal.addEventListener('abort', close, { once: true });
+    if (!gatt.connected) await gatt.connect();
+    signal.throwIfAborted();
+    connectedOnce = true;
+    checkConnected();
+    stage = 'discovering JAMboPAD settings service';
+    const service = await gatt.getPrimaryService(BLE_SERVICE);
+    signal.throwIfAborted();
+    checkConnected();
+    const ch = await service.getCharacteristic(BLE_CHAR);
+    signal.throwIfAborted();
+    checkConnected();
+    notification = ch;
+    ch.addEventListener('characteristicvaluechanged', onNotify);
+    stage = 'enabling JAMboPAD settings notifications';
+    await ch.startNotifications();
+    signal.throwIfAborted();
+    checkConnected();
+    let queue = Promise.resolve();
+    function send(bytes: Uint8Array, confirmed = false) {
+        const sent = queue.then(async () => {
+          for (let i = 0; i < bytes.length; i += 20) {
             checkConnected();
-          } catch (error) {
-            checkConnected();
-            throw error;
+            try {
+              const chunk = bytes.slice(i, i + 20);
+              if (confirmed) await ch.writeValueWithResponse(chunk);
+              else await ch.writeValueWithoutResponse(chunk);
+              checkConnected();
+            } catch (error) {
+              checkConnected();
+              throw error;
+            }
           }
-        }
-      });
-      queue = sent.catch(() => {});
-      return sent;
-    },
-    close,
-  };
-  return link;
+        });
+        queue = sent.catch(() => {});
+        return sent;
+    }
+    link = {
+      name: dev.name ?? 'JAMboPAD (Bluetooth)',
+      bluetoothDevice: dev,
+      isConnected: () => open && gatt.connected,
+      onMessage: null,
+      send,
+      sendConfirmed: ch.properties?.write && typeof ch.writeValueWithResponse === 'function'
+        ? bytes => send(bytes, true) : undefined,
+      close,
+    };
+    return link;
   }
 
   dev.addEventListener('gattserverdisconnected', disconnected);

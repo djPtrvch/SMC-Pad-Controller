@@ -16,6 +16,7 @@ export interface Unit {
   unsaved: boolean;       // sent to the device, not yet written to its flash
   identify: boolean;
   reconnectBluetooth?: BluetoothDevice;
+  resumeIdentify?: boolean;
 }
 
 const newUnit = (side: Side): Unit => ({
@@ -96,6 +97,11 @@ export async function attach(dev: Device, sim: SimDevice | null) {
   const hello = await dev.hello();
   const side = hello.side;
   if (sideOccupied(side)) throw new Error(sideConflict(side));
+  const bluetoothId = dev.link.bluetoothDevice?.id;
+  const previous = bluetoothId && app.units.find(slot => slot.reconnectBluetooth?.id === bluetoothId);
+  const resumeIdentify = !!previous && previous.resumeIdentify;
+  if (dev.link.bluetoothDevice && app.tab !== 'sensitivity')
+    await dev.monitor(false).catch(() => {}); // The controller can retain its previous pressure stream.
   const profiles: Profile[] = [];
   for (let i = 0; i < PROFILES; i++) profiles.push(await dev.getProfile(i));
   if (!dev.connected) throw new DeviceDisconnected();
@@ -111,10 +117,12 @@ export async function attach(dev: Device, sim: SimDevice | null) {
   u.unsaved = false;
   u.identify = false;
   u.reconnectBluetooth = undefined;
-  const bluetoothId = dev.link.bluetoothDevice?.id;
   if (bluetoothId) {
     for (const slot of app.units) {
-      if (slot.reconnectBluetooth?.id === bluetoothId) slot.reconnectBluetooth = undefined;
+      if (slot.reconnectBluetooth?.id === bluetoothId) {
+        slot.reconnectBluetooth = undefined;
+        slot.resumeIdentify = undefined;
+      }
     }
   }
   app.cur = side;
@@ -126,6 +134,7 @@ export async function attach(dev: Device, sim: SimDevice | null) {
     const u = app.units.find((unit) => unit.dev === dev);
     if (!u) return;
     if (e.kind === 'identify') {
+      if (dev.link.bluetoothDevice) u.identify = true;
       const ctl = ctlBase(e.control, u) + e.index;
       app.flash.set(`${u.side}:${ctl}`, performance.now());
       if (e.value) app.selected = { side: u.side, ctl };
@@ -145,6 +154,15 @@ export async function attach(dev: Device, sim: SimDevice | null) {
     }
     deviceListeners.forEach((l) => l(u, e));
   });
+  if (resumeIdentify) {
+    try {
+      await dev.identify(true);
+      const current = app.units.find(slot => slot.dev === dev);
+      if (current) current.identify = true;
+    } catch (error) {
+      if (dev.connected) app.error = 'Bluetooth Identify could not be restored. Tap IDENTIFY to enable it again.';
+    }
+  }
 }
 
 export function detach(u: Unit, reconnectBluetooth?: BluetoothDevice) {
@@ -153,6 +171,7 @@ export function detach(u: Unit, reconnectBluetooth?: BluetoothDevice) {
   u.sim = null;
   u.hello = null;
   u.unsaved = false;
+  u.resumeIdentify = !!reconnectBluetooth && u.identify;
   u.identify = false;
   u.reconnectBluetooth = reconnectBluetooth;
   clearTimeout(pushTimers[u.side]);

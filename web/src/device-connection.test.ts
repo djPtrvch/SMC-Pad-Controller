@@ -11,9 +11,11 @@ afterEach(() => {
 })
 
 class Characteristic extends EventTarget {
+  properties = { write: true }
   value?: DataView
   startNotifications = vi.fn(async () => this)
   writeValueWithoutResponse = vi.fn(async (_bytes: Uint8Array) => {})
+  writeValueWithResponse = vi.fn(async (_bytes: Uint8Array) => {})
   notify(chunk: Uint8Array) {
     this.value = new DataView(chunk.buffer, chunk.byteOffset, chunk.byteLength)
     this.dispatchEvent(new Event('characteristicvaluechanged'))
@@ -48,7 +50,7 @@ it('drops outstanding writes when GATT disconnects and uses fresh characteristic
   const first = new Device(await bluetoothLink(device))
   const disconnect = vi.fn()
   first.onDisconnect = disconnect
-  channels[0].writeValueWithoutResponse.mockImplementationOnce(async () => {
+  channels[0].writeValueWithResponse.mockImplementationOnce(async () => {
     gatt.disconnect()
     throw new DOMException('GATT Server is disconnected', 'NetworkError')
   })
@@ -70,7 +72,7 @@ it('drops outstanding writes when GATT disconnects and uses fresh characteristic
 
   const events = vi.fn()
   fresh.listeners.add(events)
-  live.writeValueWithoutResponse.mockImplementation(async () => {
+  live.writeValueWithResponse.mockImplementation(async () => {
     const ack = sysex(CMD.IDENTIFY | REPLY, [0])
     live.notify(ack.slice(0, 3))
     live.notify(ack.slice(3))
@@ -81,7 +83,8 @@ it('drops outstanding writes when GATT disconnects and uses fresh characteristic
   live.notify(sysex(EV.IDENTIFY, [0, 2, 88]))
   expect(events).toHaveBeenCalledWith({ kind: 'identify', control: 'pad', index: 2, value: 88 })
   await fresh.identify(false)
-  expect(live.writeValueWithoutResponse.mock.calls).toEqual([[sysex(CMD.IDENTIFY, [1])], [sysex(CMD.IDENTIFY, [0])]])
+  expect(live.writeValueWithResponse.mock.calls).toEqual([[sysex(CMD.IDENTIFY, [1])], [sysex(CMD.IDENTIFY, [0])]])
+  expect(live.writeValueWithoutResponse).not.toHaveBeenCalled()
   fresh.close()
 })
 
@@ -167,4 +170,28 @@ it('binds devices to their reported side and only releases the settings session 
   expect(right.connected).toBe(true)
   releaseBluetoothSettings(device.id)
   expect(app.units[Side.RIGHT].dev).toBeNull()
+})
+
+it('restores the active Identify state and routes pad events after a settings reconnect', async () => {
+  vi.stubGlobal('window', globalThis)
+  const bluetooth = { id: 'identified-right', name: 'JAMboPAD' } as BluetoothDevice
+  const first = Object.assign(new SimDevice(Side.RIGHT), { bluetoothDevice: bluetooth, onDisconnect: undefined as (() => void) | undefined })
+  const previous = new Device(first)
+  await attach(previous, null)
+  await previous.identify(true)
+  app.units[Side.RIGHT].identify = true
+  first.onDisconnect?.()
+  expect(app.units[Side.RIGHT].dev).toBeNull()
+
+  const next = Object.assign(new SimDevice(Side.RIGHT), { bluetoothDevice: bluetooth })
+  const send = vi.spyOn(next, 'send')
+  const current = new Device(next)
+  await attach(current, null)
+  expect(send).toHaveBeenCalledWith(sysex(CMD.MONITOR, [0]))
+  expect(send).toHaveBeenCalledWith(sysex(CMD.IDENTIFY, [1]))
+  expect(app.units[Side.RIGHT].identify).toBe(true)
+  next.hit(2, 0.5)
+  await vi.waitFor(() => expect(app.flash.has(`${Side.RIGHT}:2`)).toBe(true))
+  await current.identify(false)
+  expect(send).toHaveBeenLastCalledWith(sysex(CMD.IDENTIFY, [0]))
 })
