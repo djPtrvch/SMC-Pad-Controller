@@ -61,6 +61,7 @@ jobs:
           grep -lF "CONNECT USB" dist/assets/*.js
           grep -lF "Controller for firmware operations" dist/assets/*.js
           grep -lF "Engineering" dist/assets/*.js
+          grep -lF "Settings GATT handoff interrupted; reconnecting for version check" dist/assets/*.js
           cmp ../factory005/app.bin dist/factory005/app.bin
           cmp ../factory005/manifest.json dist/factory005/manifest.json
           test "$(jq -r .version dist/factory005/manifest.json)" = 0.8.3
