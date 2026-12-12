@@ -28,7 +28,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: factory005
-          run-id: 49013846588
+          run-id: 49036629645
           github-token: ${{ github.token }}
           path: factory005
       - name: Build only the web configurator with the published firmware
@@ -67,8 +67,9 @@ jobs:
           grep -lF "RCSP found without a firmware version service" dist/assets/*.js
           cmp ../factory005/app.bin dist/factory005/app.bin
           cmp ../factory005/manifest.json dist/factory005/manifest.json
-          test "$(jq -r .version dist/factory005/manifest.json)" = 0.8.8
-          echo '78d856115e5a7fedfeb19afda1e6bf89c8e5dd6142029e9c4c20f6bc00257cb1  dist/factory005/app.bin' | sha256sum --check
+          test "$(jq -r .version dist/factory005/manifest.json)" = 0.8.9
+          test "$(jq -r .sha256 dist/factory005/manifest.json)" = eda1a276780f9bf9d191203c7134c423ad8ed94804576c2b8802a81ffbf87abd
+          echo 'eda1a276780f9bf9d191203c7134c423ad8ed94804576c2b8802a81ffbf87abd  dist/factory005/app.bin' | sha256sum --check
       - name: Verify the stable files and add the test route
         run: |
           set -euo pipefail
