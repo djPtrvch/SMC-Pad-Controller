@@ -73,7 +73,7 @@ function connectBluetooth(previous?: BluetoothDevice) {
       }
       let link;
       try {
-        link = await bluetoothLink(selected);
+        link = await bluetoothLink(selected, !previous);
       } catch (error) {
         // Stock and the factory loader expose their own services instead of JAMboPAD settings.
         if (!previous && error instanceof DOMException && error.name === 'NotFoundError') {
