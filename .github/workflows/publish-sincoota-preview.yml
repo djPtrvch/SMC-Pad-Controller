@@ -47,6 +47,8 @@ jobs:
           grep -lF "CHECK FACTORY LOADER (READ ONLY)" dist/assets/*.js
           grep -lF "jambopad-factory" dist/assets/*.js
           grep -lF "Preparing and verifying the JAMboPAD image" dist/assets/*.js
+          grep -lF "RECONNECT BLUETOOTH" dist/assets/*.js
+          grep -lF "The right side already has a controller" dist/assets/*.js
           cmp ../previous/factory005/app.bin dist/factory005/app.bin
           cmp ../previous/factory005/manifest.json dist/factory005/manifest.json
           test "$(jq -r .version dist/factory005/manifest.json)" = 0.8.1
