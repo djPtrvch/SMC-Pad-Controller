@@ -7,7 +7,7 @@ import { readStock005 } from './stock-image'
 
 it.skipIf(!process.env.JP_STOCK)('assembles the locally supplied factory fixture', async () => {
   const stock = await readStock005(new Blob([readFileSync(process.env.JP_STOCK!)]))
-  const app = readFileSync('public/factory005/app.bin')
+  const app = readFileSync(process.env.JP_APP ?? 'public/factory005/app.bin')
   const md5 = createHash('md5').update(app).digest('hex')
   const result = assembleFactoryImage(stock, app, md5)
   expect(result.length).toBe(stock.length - 0x6ea0)

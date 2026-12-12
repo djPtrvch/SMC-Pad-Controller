@@ -43,6 +43,10 @@ public:
     void padSample(int pad, uint16_t raw, uint32_t nowMs);      // each new ADC pass
     void buttonEvent(int button, bool down, uint32_t nowMs);
     void knobEvent(int knob, int delta);
+#ifdef JAMBO_FACTORY_005
+    // The factory board owns the physical Bluetooth key independently of profiles.
+    void setBluetooth(bool on);
+#endif
     // inputs, each with its own parser: USB, BLE-MIDI, the Bluetooth settings service
     enum Port : uint8_t { PORT_USB = 0, PORT_BLE_MIDI = 1, PORT_BLE_CFG = 2, PORTS = 3 };
     void midiIn(uint8_t byte, Port port = PORT_USB);
@@ -122,7 +126,9 @@ private:
     bool saveProfile(int i);
     void setLayer(int L);
     void selectProfile(int i);
+#ifndef JAMBO_FACTORY_005
     void setBluetooth(bool on);
+#endif
 
     void padOn(int pad, uint8_t vel);
     void padOff(int pad);

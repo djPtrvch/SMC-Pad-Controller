@@ -1,5 +1,6 @@
 // The C SDK task invokes the portable engine after its VM and peripherals are ready.
 #include "jp_engine.h"
+#include "bt_button.h"
 #include <stdlib.h>
 
 void operator delete(void *ptr) noexcept { free(ptr); }
@@ -10,15 +11,24 @@ unsigned smcpad_hw_trs_write(const uint8_t *, unsigned);
 void smcpad_hw_rgb_set(uint8_t, unsigned);
 uint8_t smcpad_hw_rgb_show();
 void smcpad_hw_button_leds(uint16_t);
+void smcpad_hw_km_frame(uint8_t *);
 extern uint8_t smcpad_led_of_button[];
 int syscfg_read(uint16_t, void *, uint16_t);
 int syscfg_write(uint16_t, void *, uint16_t);
 int ble_smcpad_set_enabled(uint8_t);
+uint8_t ble_smcpad_enabled(void);
+uint32_t ble_smcpad_connected(void);
 }
 
 namespace {
 class Board final : public jp::Hal {
+    static constexpr uint16_t bluetoothMask = 1u << factory005::BluetoothButton;
     uint16_t lights = 0;
+    bool bluetoothLed = false;
+    void publishLights() {
+        // The SDK takes button bits and resolves the matrix position itself.
+        smcpad_hw_button_leds((lights & ~bluetoothMask) | (bluetoothLed ? bluetoothMask : 0));
+    }
 public:
     bool dirty = false;
     void midiOut(const uint8_t *m, int n) override { jp_send_midi(m, n); }
@@ -26,9 +36,15 @@ public:
     void padRgb(int p, uint32_t rgb) override { smcpad_hw_rgb_set(p, rgb); }
     void padShow() override { dirty = !smcpad_hw_rgb_show(); }
     void buttonLed(int b, bool on) override {
+        if (b == factory005::BluetoothButton) return;
         const uint16_t mask = 1u << smcpad_led_of_button[b];
         lights = on ? lights | mask : lights & ~mask;
-        smcpad_hw_button_leds(lights);
+        publishLights();
+    }
+    void setBluetoothLed(bool on) {
+        if (on == bluetoothLed) return;
+        bluetoothLed = on;
+        publishLights();
     }
     int storeRead(int k, void *b, int n) override { return syscfg_read(k, b, n); }
     int storeWrite(int k, const void *b, int n) override {
@@ -40,6 +56,7 @@ public:
 };
 Board *board;
 jp::Engine *engine;
+factory005::BluetoothPanel bluetoothPanel;
 }
 
 inline void *operator new(size_t, void *p) noexcept { return p; }
@@ -48,6 +65,7 @@ extern "C" void jp_start(uint32_t now) {
     alignas(jp::Engine) static uint8_t state[sizeof(jp::Engine)];
     board = new(hw) Board();
     engine = new(state) jp::Engine(*board);
+    bluetoothPanel = factory005::BluetoothPanel(now);
     engine->begin(now);
 }
 extern "C" void jp_tick(uint32_t now) {
@@ -61,6 +79,14 @@ extern "C" void jp_buttons(uint16_t mask, uint32_t now) {
     for (int b = 0; b < jp::BUTTONS; ++b)
         if ((mask ^ last) & (1u << b)) engine->buttonEvent(b, mask & (1u << b), now);
     last = mask;
+    if (bluetoothPanel.sampleDue(now)) {
+        uint8_t frame[16];
+        smcpad_hw_km_frame(frame);
+        // PC1 is the active-low key row. Reading the raw matrix avoids debouncing twice.
+        if (bluetoothPanel.toggleRequested(!(frame[factory005::BluetoothMatrixStep] & (1u << 1))))
+            engine->setBluetooth(!ble_smcpad_enabled());
+    }
+    board->setBluetoothLed(bluetoothPanel.ledOn(ble_smcpad_enabled(), ble_smcpad_connected(), now));
 }
 extern "C" void jp_input(int port, const uint8_t *data, unsigned len) {
     for (unsigned i = 0; i < len; ++i)

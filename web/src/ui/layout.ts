@@ -50,6 +50,11 @@ function shortMsg(p: Profile, ctl: number): string {
   return `${['', 'N', 'CC', 'PC'][x.type]} ${x.number}`;
 }
 
+function factoryBluetoothKey(u: Unit, ctl: number) {
+  const version = u.hello?.fw.match(/^0\.8\.(\d+)$/);
+  return ctl === CTL_BUTTON0 && !!version && Number(version[1]) >= 2;
+}
+
 const SVG = 'http://www.w3.org/2000/svg';
 function s<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>, text?: string) {
   const el = document.createElementNS(SVG, tag);
@@ -130,12 +135,13 @@ function drawUnit(svg: SVGSVGElement, u: Unit, ox: number, onTap: (u: Unit, ctl:
     const r = rectOf(u.side, 'button', b);
     const ctl = CTL_BUTTON0 + b;
     const x = p.ctl[ctl];
-    const lit = x.type === MSG_ACTION && x.number === 0 && x.a === L;
+    const bluetooth = factoryBluetoothKey(u, ctl);
+    const lit = !bluetooth && x.type === MSG_ACTION && x.number === 0 && x.a === L;
     mk(ctl, r, (g, flash) => {
       g.append(s('rect', { x: r.x - 9, y: r.y - 3, width: r.w + 18, height: r.h + 6, class: 'hit' }));   // a bigger target for a finger
       g.append(s('rect', { x: r.x, y: r.y, width: r.w, height: r.h, rx: 6, class: 'btn' + (flash ? ' flash' : '') + (lit ? ' lit' : '') }));
       g.append(s('text', { x: r.x + r.w / 2, y: r.y + 15, class: 't3' }, BUTTON_NAMES[b]));
-      g.append(s('text', { x: r.x + r.w / 2, y: r.y + 31, class: 't3 dim' }, shortMsg(p, ctl)));
+      g.append(s('text', { x: r.x + r.w / 2, y: r.y + 31, class: 't3 dim' }, bluetooth ? 'HOLD' : shortMsg(p, ctl)));
     });
   }
   for (let k = 0; k < 8; k++) {
@@ -166,7 +172,7 @@ function unitCard(u: Unit): HTMLElement {
     app.cur = uu.side;
     // a button that opens a bank: the drawing shows that bank
     const x = profileOf(uu).ctl[ctl];
-    if (isButton(ctl) && x.type === MSG_ACTION && x.number === 0) showBank(uu, x.a);
+    if (!factoryBluetoothKey(uu, ctl) && isButton(ctl) && x.type === MSG_ACTION && x.number === 0) showBank(uu, x.a);
     changed();
   });
   return h('div', { class: 'unit-card' + (app.cur === u.side ? ' cur' : '') }, bankLine(u), svg);
@@ -184,6 +190,8 @@ function colorSelect(value: number, onChange: (v: number) => void) {
 const channelSelect = (v: number, on: (v: number) => void) => select(Array.from({ length: 16 }, (_, i) => String(i + 1)), v, on);
 
 function controlEditor(u: Unit, ctl: number): HTMLElement {
+  if (factoryBluetoothKey(u, ctl))
+    return h('p', { class: 'hint' }, 'Hold the physical Bluetooth button to switch Bluetooth on or off.');
   const p = profileOf(u);
   const x = p.ctl[ctl];
   const edit = (fn: () => void) => { fn(); profileEdited(u); };
@@ -345,7 +353,7 @@ function bankLine(u: Unit): HTMLElement {
   const p = profileOf(u);
   const L = u.layer;
   const t = p.layer[L].type;
-  const by = bankButtons(p, L).map((b) => BUTTON_NAMES[b]).join(', ');
+  const by = bankButtons(p, L).filter(b => !factoryBluetoothKey(u, CTL_BUTTON0 + b)).map((b) => BUTTON_NAMES[b]).join(', ');
   // which button, then what it opens (or what the pads show while a KEY NOTE / SCALE button is selected)
   const sel = app.selected && app.selected.side === u.side && isButton(app.selected.ctl) ? app.selected.ctl : -1;
   const sx = sel >= 0 ? p.ctl[sel] : null;
@@ -354,7 +362,8 @@ function bankLine(u: Unit): HTMLElement {
   let who: string, what: string;
   if (sx) {
     who = `BUTTON ${BUTTON_NAMES[sel - CTL_BUTTON0]}`;
-    if (sx.type === MSG_ACTION) what = sx.number === 0 ? bankName(sx.a) : sx.number === 5 ? `PROFILE ${sx.a + 1}` : ACTIONS[sx.number];
+    if (factoryBluetoothKey(u, sel)) what = 'BLUETOOTH';
+    else if (sx.type === MSG_ACTION) what = sx.number === 0 ? bankName(sx.a) : sx.number === 5 ? `PROFILE ${sx.a + 1}` : ACTIONS[sx.number];
     else if (sx.type) what = `${MSG_TYPES[sx.type]} ${sx.number} · CH ${sx.channel + 1}`;
     else what = 'OFF';
   } else {

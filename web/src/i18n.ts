@@ -20,6 +20,7 @@ export function setLang(l: Lang) {
 }
 
 const RU: Record<string, string> = {
+  'Hold the physical Bluetooth button to switch Bluetooth on or off.': 'Удерживайте физическую кнопку Bluetooth, чтобы включить или выключить Bluetooth.',
   'JAMboPAD did not answer over Bluetooth. For factory firmware 0.8.0, use FIND PADS over USB-C or update to 0.8.1.': 'JAMboPAD не ответил по Bluetooth. Для заводского загрузчика с JAMboPAD 0.8.0 используйте «НАЙТИ ПЭДЫ» через USB-C или обновитесь до 0.8.1.',
   'CONNECT JAMboPAD 0.8.0 WITH USB VERSION CHECK': 'ПОДКЛЮЧИТЬ JAMboPAD 0.8.0 С ПРОВЕРКОЙ ЧЕРЕЗ USB',
   'CONTINUE INSTALLATION': 'ПРОДОЛЖИТЬ УСТАНОВКУ',

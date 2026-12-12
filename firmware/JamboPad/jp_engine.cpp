@@ -1,5 +1,8 @@
 #include "jp_engine.h"
 #include <string.h>
+#ifdef JAMBO_FACTORY_005
+#include "bt_button.h"
+#endif
 
 namespace jp {
 
@@ -14,6 +17,9 @@ void Engine::begin(uint32_t nowMs) {
     (void)nowMs;
     for (int p = 0; p < PADS; p++) pressCtl[p] = PRESS_NONE;
     loadAll();
+#ifdef JAMBO_FACTORY_005
+    dev.ble = 1;    // Stock starts advertising on every power-up.
+#endif
     applyActive();
     hal.setBluetooth(dev.ble);
     updateLeds();
@@ -30,7 +36,9 @@ void Engine::selectProfile(int i) {
 
 void Engine::setBluetooth(bool on) {
     dev.ble = on ? 1 : 0;
+#ifndef JAMBO_FACTORY_005
     saveDevice();
+#endif
     hal.setBluetooth(on);
     ledDirty = true;
     uint8_t ev[1] = {dev.ble};
@@ -258,6 +266,9 @@ void Engine::buttonEvent(int button, bool down, uint32_t nowMs) {
         sendSysex(EV_IDENTIFY, ev, 3);
         return;
     }
+#ifdef JAMBO_FACTORY_005
+    if (button == factory005::BluetoothButton) return;
+#endif
     const Control &x = prof[dev.active].ctl[CTL_BUTTON0 + button];
     if (x.type == MSG_ACTION) {
         if (x.number == ACT_ROOT || x.number == ACT_SCALE) {
