@@ -6,7 +6,8 @@ import {
 
 export interface Link {
   name: string;
-  send(bytes: Uint8Array): void;
+  midiInputId?: string;
+  send(bytes: Uint8Array): void | Promise<void>;
   onMessage: ((bytes: Uint8Array) => void) | null;
   close(): void;
 }
@@ -21,11 +22,15 @@ export type DeviceEvent =
   | { kind: 'midi'; bytes: Uint8Array };
 
 export class DeviceError extends Error {}
+class DeviceTimeout extends DeviceError {}
 
 const STATUS = ['OK', 'bad arguments', 'storage error'];
 
 export class Device {
-  private waiting = new Map<number, { resolve: (d: Uint8Array) => void; reject: (e: Error) => void; timer: number }>();
+  private waiting = new Map<number, {
+    resolve: (d: Uint8Array) => void; reject: (e: Error) => void; timer: number;
+    acceptIdentifyEvent: boolean; identifyEventSeen: boolean;
+  }>();
   private queue: Promise<unknown> = Promise.resolve();
   listeners = new Set<(e: DeviceEvent) => void>();
 
@@ -50,9 +55,13 @@ export class Device {
       case EV.HIT:
         this.emit({ kind: 'hit', pad: d[0], peak: d[1] | (d[2] << 7), linear: d[3], velocity: d[4] });
         return;
-      case EV.IDENTIFY:
+      case EV.IDENTIFY: {
+        if (d.length !== 3 || d[0] > 2 || d[1] >= [16, 10, 8][d[0]]) return;
+        const request = this.waiting.get(CMD.IDENTIFY);
+        if (request?.acceptIdentifyEvent) request.identifyEventSeen = true;
         this.emit({ kind: 'identify', control: (['pad', 'button', 'knob'] as const)[d[0]] ?? 'pad', index: d[1], value: d[2] });
         return;
+      }
       case EV.PROFILE:
         this.emit({ kind: 'profile', index: d[0] });
         return;
@@ -83,10 +92,22 @@ export class Device {
       new Promise<Uint8Array>((resolve, reject) => {
         const timer = window.setTimeout(() => {
           this.waiting.delete(cmd);
-          reject(new DeviceError('no answer from the device'));
+          if (request.identifyEventSeen) resolve(new Uint8Array());
+          else reject(new DeviceTimeout('no answer from the device'));
         }, timeoutMs);
-        this.waiting.set(cmd, { resolve, reject, timer });
-        this.link.send(sysex(cmd, data));
+        const request = { resolve, reject, timer, acceptIdentifyEvent: cmd === CMD.IDENTIFY && data[0] === 1, identifyEventSeen: false };
+        this.waiting.set(cmd, request);
+        const writeFailed = (error: unknown) => {
+          if (this.waiting.get(cmd) !== request) return;
+          this.waiting.delete(cmd);
+          clearTimeout(timer);
+          reject(error);
+        };
+        try {
+          void Promise.resolve(this.link.send(sysex(cmd, data))).catch(writeFailed);
+        } catch (error) {
+          writeFailed(error);
+        }
       });
     const p = this.queue.then(run, run);
     this.queue = p.catch(() => undefined);
@@ -116,17 +137,25 @@ export class Device {
   select = (i: number) => this.request(CMD.SELECT, [i]).then(() => undefined);
   setSide = (s: Side) => this.request(CMD.SET_SIDE, [s]).then(() => undefined);
   monitor = (on: boolean) => this.request(CMD.MONITOR, [on ? 1 : 0]).then(() => undefined);
-  identify = (on: boolean) => this.request(CMD.IDENTIFY, [on ? 1 : 0]).then(() => undefined);
+  async identify(on: boolean) {
+    try {
+      await this.request(CMD.IDENTIFY, [on ? 1 : 0]);
+    } catch (error) {
+      if (!(error instanceof DeviceTimeout)) throw error;
+      // This command sets an explicit state. A lost ACK can be recovered by sending that same state once.
+      await this.request(CMD.IDENTIFY, [on ? 1 : 0]);
+    }
+  }
   factoryReset = () => this.request(CMD.FACTORY_RESET, [], 4000).then(() => undefined);
   bootloader = () => this.request(CMD.BOOTLOADER, [], 1500).then(() => undefined);
   setMidiOut = (thru: number, controlsOut: number) => this.request(CMD.SET_MIDI_OUT, [thru, controlsOut]).then(() => undefined);
   setBluetooth = (on: boolean) => this.request(CMD.SET_BLUETOOTH, [on ? 1 : 0]).then(() => undefined);
   setLayer = (l: number) => this.request(CMD.SET_LAYER, [l]).then(() => undefined);
   setScale(root: number, mask: number, octave: number) {
-    this.link.send(sysex(CMD.SET_SCALE, [root, mask & 127, (mask >> 7) & 31, octave]));
+    void Promise.resolve(this.link.send(sysex(CMD.SET_SCALE, [root, mask & 127, (mask >> 7) & 31, octave]))).catch(() => {});
   }
   setRgb(pad: number, rgb: number) {
-    this.link.send(sysex(CMD.SET_RGB, [pad, (rgb >> 17) & 127, (rgb >> 9) & 127, (rgb >> 1) & 127]));
+    void Promise.resolve(this.link.send(sysex(CMD.SET_RGB, [pad, (rgb >> 17) & 127, (rgb >> 9) & 127, (rgb >> 1) & 127]))).catch(() => {});
   }
 
   close() {
@@ -168,15 +197,18 @@ export async function midiPorts(): Promise<PortPair[]> {
 export function midiLink(pair: PortPair): Link {
   const link: Link = {
     name: pair.name,
+    midiInputId: pair.input.id,
     onMessage: null,
     send: (b) => pair.output.send(b),
     close: () => {
-      pair.input.onmidimessage = null;
+      pair.input.removeEventListener('midimessage', receive);
     },
   };
-  pair.input.onmidimessage = (e: MIDIMessageEvent) => {
+  function receive(event: Event) {
+    const e = event as MIDIMessageEvent;
     if (e.data && link.onMessage) link.onMessage(new Uint8Array(e.data));
-  };
+  }
+  pair.input.addEventListener('midimessage', receive);
   return link;
 }
 
@@ -220,8 +252,11 @@ export async function bluetoothLink(): Promise<Link> {
           // one write at a time, in order
           for (let i = 0; i < b.length; i += 20) {
             const piece = b.slice(i, i + 20);
-            queue = queue.then(() => ch.writeValueWithoutResponse(piece)).catch(() => undefined);
+            queue = queue.then(() => ch.writeValueWithoutResponse(piece));
           }
+          const sent = queue;
+          queue = sent.catch(() => undefined);
+          return sent.then(() => undefined);
         },
         close,
       };

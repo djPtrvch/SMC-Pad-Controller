@@ -38,3 +38,33 @@ export function loaderAdvertisement(info: LoaderIdentity): BluetoothManufacturer
   mask.fill(255, modern ? 6 : 5)
   return { companyIdentifier: 0x05d6, dataPrefix: prefix, mask }
 }
+
+/** Reuse the browser grant only if the original device advertises the expected loader identity. */
+export async function advertisedLoader(
+  device: BluetoothDevice, filter: BluetoothManufacturerDataFilter, signal: AbortSignal,
+) {
+  const scan = new AbortController()
+  const stop = () => scan.abort()
+  const timer = setTimeout(stop, 3000)
+  signal.addEventListener('abort', stop, { once: true })
+  try {
+    if (signal.aborted) return false
+    return await new Promise<boolean>(resolve => {
+      scan.signal.addEventListener('abort', () => resolve(false), { once: true })
+      device.addEventListener('advertisementreceived', event => {
+        const data = event.manufacturerData.get(filter.companyIdentifier)
+        const prefix = filter.dataPrefix
+        const mask = filter.mask
+        if (!(prefix instanceof Uint8Array) || !(mask instanceof Uint8Array) ||
+            !data || data.byteLength < prefix.length) return
+        if (prefix.every((byte, index) => ((byte ^ data.getUint8(index)) & mask[index]) === 0))
+          resolve(true)
+      }, { signal: scan.signal })
+      void device.watchAdvertisements({ signal: scan.signal }).catch(() => resolve(false))
+    })
+  } finally {
+    clearTimeout(timer)
+    signal.removeEventListener('abort', stop)
+    scan.abort()
+  }
+}

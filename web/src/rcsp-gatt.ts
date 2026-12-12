@@ -10,11 +10,22 @@ export async function connectRcsp(
   disconnected: () => void,
   log: OtaLog = () => {},
   inspectServices = false,
+  signal?: AbortSignal,
 ) {
   if (!device.gatt) throw new Error('Bluetooth GATT is unavailable')
-  const connected = device.gatt.connected
+  const gatt = device.gatt
+  signal?.throwIfAborted()
+  const connected = gatt.connected
   log(connected ? 'GATT reusing controller connection for RCSP' : 'GATT connecting')
-  const server = connected ? device.gatt : await device.gatt.connect()
+  const cancelConnect = () => gatt.disconnect()
+  signal?.addEventListener('abort', cancelConnect, { once: true })
+  let server: BluetoothRemoteGATTServer
+  try {
+    server = connected ? gatt : await gatt.connect()
+    signal?.throwIfAborted()
+  } finally {
+    signal?.removeEventListener('abort', cancelConnect)
+  }
   log('GATT connected')
   let open = true
   let rx: BluetoothRemoteGATTCharacteristic | undefined
@@ -27,21 +38,25 @@ export async function connectRcsp(
     if (!open) return
     open = false
     abortSubscription?.()
+    signal?.removeEventListener('abort', close)
     device.removeEventListener('gattserverdisconnected', close)
     rx?.removeEventListener('characteristicvaluechanged', notify)
     server.disconnect()
     disconnected()
   }
   device.addEventListener('gattserverdisconnected', close)
+  signal?.addEventListener('abort', close, { once: true })
   try {
     if (inspectServices) {
       const services = await server.getPrimaryServices()
       log(`GATT primary services visible to Chrome: ${services.map(service => service.uuid).join(', ') || 'none'}`)
     }
     const service = await server.getPrimaryService(0xae00)
+    signal?.throwIfAborted()
     log('GATT service AE00 found')
     const tx = await service.getCharacteristic(0xae01)
     rx = await service.getCharacteristic(0xae02)
+    signal?.throwIfAborted()
     if (!tx.properties.writeWithoutResponse || !rx.properties.notify) {
       throw new Error('Missing RCSP channel properties')
     }

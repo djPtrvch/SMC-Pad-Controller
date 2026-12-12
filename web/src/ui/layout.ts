@@ -383,10 +383,24 @@ export function layoutPage(): HTMLElement {
     field('SHOW', segmented(['BOTH', 'LEFT', 'RIGHT'], app.view, (v) => { app.view = v; changed(); })),
     anyDev ? h('button', {
       class: app.units.some((u) => u.identify) ? 'on' : '',
-      onclick: () => run('identify', async () => {
-        const on = !app.units.some((u) => u.identify);
-        for (const u of app.units) if (u.dev) { u.identify = on; await u.dev.identify(on); }
-      }),
+      disabled: app.busy === 'identify',
+      onclick: () => {
+        if (app.busy === 'identify') return;
+        void run('identify', async () => {
+          const on = !app.units.some((u) => u.dev && u.identify);
+          const results = await Promise.allSettled(app.units.flatMap((u) => {
+            const dev = u.dev;
+            if (!dev) return [];
+            return [(async () => {
+              await dev.identify(on);
+              const connected = app.units.find((unit) => unit.dev === dev);
+              if (connected) connected.identify = on;
+            })()];
+          }));
+          const failed = results.find((result) => result.status === 'rejected');
+          if (failed) throw failed.reason;
+        });
+      },
     }, 'IDENTIFY') : null,
   );
   const help = app.units.some((u) => u.identify)

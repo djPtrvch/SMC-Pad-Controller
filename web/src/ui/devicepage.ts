@@ -1,6 +1,6 @@
 import { t } from '../i18n';
 // DEVICE: connect the pads (Web MIDI) or virtual ones, each unit's side and MIDI OUT, firmware.
-import { Device, DeviceError, bluetoothLink, bluetoothSupported, midiLink, midiPorts, midiSupported, usbSupported } from '../device';
+import { Device, DeviceError, type PortPair, bluetoothLink, bluetoothSupported, midiLink, midiPorts, midiSupported, usbSupported } from '../device';
 import { DfuDevice } from '../dfu';
 import { PROFILES, Side, THRU_MODES } from '../protocol';
 import { SimDevice } from '../sim';
@@ -10,7 +10,7 @@ import { installSection } from './install';
 import { factoryInstallSection } from './factory-install';
 
 const ui = {
-  ports: [] as string[],
+  ports: [] as PortPair[],
   scanned: false,
   dfuStep: 0 as 0 | 1 | 2,        // 1: the pad restarts into the bootloader, 2: writing
   progress: 0,
@@ -18,15 +18,13 @@ const ui = {
   image: null as Uint8Array | null,
 };
 
-const connectedNames = () => app.units.filter((u) => u.dev).map((u) => u.dev!.link.name);
-
 async function scan() {
-  ui.ports = (await midiPorts()).map((p) => p.name);
+  ui.ports = await midiPorts();
   ui.scanned = true;
 }
 
-async function connect(name: string) {
-  const pair = (await midiPorts()).find((p) => p.name === name);
+async function connect(inputId: string) {
+  const pair = (await midiPorts()).find((p) => p.input.id === inputId);
   if (!pair) throw new Error('the port is gone');
   const dev = new Device(midiLink(pair));
   try {
@@ -34,7 +32,7 @@ async function connect(name: string) {
   } catch (e) {
     dev.close();
     if (e instanceof DeviceError && e.message.startsWith('the pad has')) throw e;
-    throw new Error(`${name} does not answer: it probably runs the stock firmware. Install the JAMboPAD firmware first (FIRST INSTALL below).`);
+    throw new Error(`${pair.name} does not answer: it probably runs the stock firmware. Install the JAMboPAD firmware first (FIRST INSTALL below).`);
   }
 }
 
@@ -128,8 +126,8 @@ function unitCard(u: Unit): HTMLElement {
 }
 
 export function devicePage(): HTMLElement {
-  const used = new Set(connectedNames());
-  const free = ui.ports.filter((n) => !used.has(n));
+  const used = new Set(app.units.map((u) => u.dev?.link.midiInputId));
+  const free = ui.ports.filter((p) => !used.has(p.input.id));
   const connection = h('section', { class: 'card' },
     h('h2', {}, 'CONNECT'),
     h('div', { class: 'row' },
@@ -162,11 +160,10 @@ export function devicePage(): HTMLElement {
     ),
     h('p', { class: 'hint' }, 'FIND PADS: USB cable (both pads at once: a USB-C hub with power). BLUETOOTH: settings without a cable.'),
     ui.scanned && !free.length ? h('p', { class: 'hint' }, 'No other MIDI devices. Plug a pad in and tap FIND PADS again.') : null,
-    ...free.map((n) => h('button', { class: 'port', onclick: () => run('connect', () => connect(n)) }, n)),
+    ...free.map((p) => h('button', { class: 'port', onclick: () => run('connect', () => connect(p.input.id)) }, p.name)),
   );
 
-  const fw = h('section', { class: 'card' },
-    h('h2', {}, 'FIRMWARE'),
+  const legacy = h('div', {},
     ui.dfuStep === 1
       ? h('div', {},
         h('p', {}, 'The pad restarts into its bootloader (the SHIFT light blinks). Tap CONNECT BOOTLOADER and pick “SMC-PAD bootloader”.'),
@@ -188,9 +185,9 @@ export function devicePage(): HTMLElement {
           ),
           h('p', { class: 'hint' }, 'A connected pad: UPDATE FIRMWARE in its card. A pad that does not start: hold SHIFT + PLAY while switching it on (bootloader), then WRITE FIRMWARE.'),
           ui.fwInfo ? h('p', {}, ui.fwInfo) : null),
-    factoryInstallSection(),
     installSection(() => run('update', async () => toBootloader(null, await bundledFirmware()))),
   );
+  const fw = h('section', { class: 'card' }, h('h2', {}, 'FIRMWARE'), factoryInstallSection(legacy, ui.dfuStep !== 0));
 
   return h('div', { class: 'page' }, support(), connection, unitCard(app.units[Side.LEFT]), unitCard(app.units[Side.RIGHT]), fw);
 }

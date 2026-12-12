@@ -57,10 +57,24 @@ function render() {
 }
 
 let queued = false;
-onChange(() => {
+let pendingRender = false;
+function scheduleRender() {
   if (queued) return;
   queued = true;
-  requestAnimationFrame(() => { queued = false; render(); });
+  requestAnimationFrame(() => {
+    queued = false;
+    // Replacing a focused input drops the Android keyboard and any uncommitted value.
+    if (root.contains(document.activeElement) && document.activeElement?.matches('input[type=number]')) {
+      pendingRender = true;
+      return;
+    }
+    pendingRender = false;
+    render();
+  });
+}
+onChange(scheduleRender);
+root.addEventListener('focusout', () => {
+  if (pendingRender) scheduleRender();
 });
 
 // IDENTIFY flashes fade out
@@ -72,7 +86,7 @@ setInterval(() => {
   }
 }, 250);
 
-window.addEventListener('resize', () => changed());
+window.addEventListener('resize', () => fitText(root));
 
 window.addEventListener('beforeunload', (e) => {
   if (anyUnsaved()) e.preventDefault();

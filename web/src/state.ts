@@ -103,6 +103,8 @@ export async function attach(dev: Device, sim: SimDevice | null) {
   u.identify = false;
   app.cur = side;
   dev.listeners.add((e) => {
+    const u = app.units.find((unit) => unit.dev === dev);
+    if (!u) return;
     if (e.kind === 'identify') {
       const ctl = ctlBase(e.control, u) + e.index;
       app.flash.set(`${u.side}:${ctl}`, performance.now());
@@ -131,6 +133,7 @@ export function detach(u: Unit) {
   u.sim = null;
   u.hello = null;
   u.unsaved = false;
+  u.identify = false;
   changed();
 }
 
