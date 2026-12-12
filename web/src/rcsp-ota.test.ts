@@ -20,6 +20,7 @@ vi.mock('./stock-image', () => ({ readStock005: mocks.factoryImage }))
 vi.mock('./rcsp-gatt', () => ({
   connectRcsp: async (device: BluetoothDevice, _receive: unknown, disconnected: () => void) => {
     mocks.connections.push(device)
+    if (device.id === 'offline-loader') throw new Error('GATT Server is disconnected')
     mocks.disconnected = disconnected
     return { close: disconnected, send: vi.fn() }
   },
@@ -107,14 +108,7 @@ it('hands the verified new Bluetooth identity to the existing OTA session', asyn
   const { transfer, ready, progress } = startWithChooser()
   await (await ready)()
   await transfer
-  expect(requestDevice).toHaveBeenCalledWith({
-    filters: [{ manufacturerData: [{
-      companyIdentifier: 0x05d6,
-      dataPrefix: Uint8Array.of(0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6),
-      mask: Uint8Array.of(0, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255),
-    }] }],
-    optionalServices: [0xae00],
-  })
+  expect(requestDevice).toHaveBeenCalledWith({ acceptAllDevices: true, optionalServices: [0xae00] })
   expect(mocks.connections).toEqual([controller, loader])
   expect(mocks.resumed).toEqual(['loader-device'])
   expect(mocks.starts).toBe(1)
@@ -129,10 +123,10 @@ it('rejects a different controller or application and keeps the same transfer av
   vi.stubGlobal('navigator', { bluetooth: { requestDevice } })
   const { transfer, ready } = startWithChooser()
   const choose = await ready
-  await expect(choose(true)).rejects.toThrow('does not match')
-  await expect(choose(true)).rejects.toThrow('OTA loader mode')
+  await expect(choose()).rejects.toThrow('does not match')
+  await expect(choose()).rejects.toThrow('OTA loader mode')
   expect(mocks.resumed).toEqual([])
-  await choose(true)
+  await choose()
   await transfer
   expect(mocks.resumed).toEqual(['loader-device'])
   expect(mocks.starts).toBe(1)
@@ -154,7 +148,7 @@ it('offers manual selection immediately, keeps the same transfer through cancell
   expect(await choose()).toBe(false)
   await vi.advanceTimersByTimeAsync(9 * 60 * 1000)
   expect(mocks.connections).toEqual([device])
-  expect(await choose(true)).toBe(true)
+  expect(await choose()).toBe(true)
   await transfer
   expect(requestDevice).toHaveBeenLastCalledWith({ acceptAllDevices: true, optionalServices: [0xae00] })
   expect(mocks.starts).toBe(1)
@@ -183,7 +177,7 @@ it('continues in the verified loader without re-running stage one after the SDK 
   const { transfer, ready } = startWithChooser()
   const choose = await ready
   mocks.otaError(24592, 'Reconnect device timeout')
-  expect(await choose(true)).toBe(true)
+  expect(await choose()).toBe(true)
   await transfer
   expect(mocks.startedPeers).toEqual(['same-device', 'loader-device'])
   expect(mocks.resumed).toEqual([])
@@ -198,38 +192,24 @@ it('fails the transfer if the loader asks for bytes outside the image', async ()
   }
 })
 
-it('resumes automatically with the previously authorized and verified loader', async () => {
-  const loader = { id: 'loader-device' }
+it('opens the same chooser again after a failed GATT connection', async () => {
   const requestDevice = vi.fn()
-  vi.stubGlobal('localStorage', { getItem: () => loader.id, setItem: vi.fn() })
-  vi.stubGlobal('navigator', { bluetooth: { requestDevice, getDevices: async () => [loader] } })
-  const chooser = vi.fn()
-  await transferUfw(controller, Uint8Array.of(10, 20, 30, 40), vi.fn(), vi.fn(), chooser)
-  expect(mocks.resumed).toEqual([loader.id])
-  expect(mocks.starts).toBe(1)
-  expect(requestDevice).not.toHaveBeenCalled()
-  expect(chooser.mock.calls.every(([select]) => !select)).toBe(true)
-})
-
-it('can identify a single stock-name loader granted in an older configurator', async () => {
-  const loader = { id: 'loader-device', name: 'SMC Pad' }
-  vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() })
-  vi.stubGlobal('navigator', { bluetooth: { getDevices: async () => [controller, loader] } })
-  await transferUfw(controller, Uint8Array.of(10, 20, 30, 40), vi.fn(), vi.fn(), vi.fn())
-  expect(mocks.resumed).toEqual([loader.id])
-})
-
-it('falls back to the chooser if the authorized loader is a different controller', async () => {
-  const another = { id: 'another-device' }
-  const loader = { id: 'loader-device' }
-  vi.stubGlobal('localStorage', { getItem: () => another.id, setItem: vi.fn() })
-  vi.stubGlobal('navigator', { bluetooth: { requestDevice: async () => loader, getDevices: async () => [another] } })
+    .mockResolvedValueOnce({ id: 'offline-loader' })
+    .mockResolvedValueOnce({ id: 'loader-device' })
+  const getDevices = vi.fn()
+  vi.stubGlobal('navigator', { bluetooth: { requestDevice, getDevices } })
   const { transfer, ready } = startWithChooser()
-  expect(mocks.resumed).toEqual([])
-  expect(await (await ready)(true)).toBe(true)
+  const choose = await ready
+  expect(getDevices).not.toHaveBeenCalled()
+  await expect(choose()).rejects.toThrow('disconnected')
+  expect(await choose()).toBe(true)
   await transfer
-  expect(mocks.startedPeers).toEqual([controller.id])
-  expect(mocks.resumed).toEqual([loader.id])
+  expect(requestDevice.mock.calls).toEqual([
+    [{ acceptAllDevices: true, optionalServices: [0xae00] }],
+    [{ acceptAllDevices: true, optionalServices: [0xae00] }],
+  ])
+  expect(mocks.resumed).toEqual(['loader-device'])
+  expect(mocks.starts).toBe(1)
 })
 
 it('stops after initialization in read-only mode', async () => {

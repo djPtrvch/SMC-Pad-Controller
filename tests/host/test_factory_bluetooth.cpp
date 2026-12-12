@@ -33,6 +33,8 @@ uint8_t panelDevice[jp::DEVICE_BYTES], panelProfile[jp::PROFILE_BYTES];
 constexpr uint16_t settingsKey = jp::STORE_DEVICE + jp::PROFILES + 1;
 std::vector<uint8_t> savedLights;
 bool failLightWrite = false;
+bool allowProfileSave = false;
+int noteOffs = 0;
 uint8_t radio;
 std::vector<uint8_t> panelMidi;
 }
@@ -45,7 +47,10 @@ void jp_tick(uint32_t);
 void jp_pad(int, uint16_t, uint32_t);
 void jp_buttons(uint16_t, uint32_t);
 void jp_input(int, const uint8_t *, unsigned);
-void jp_send_midi(const uint8_t *bytes, int count) { panelMidi.assign(bytes, bytes + count); }
+void jp_send_midi(const uint8_t *bytes, int count) {
+    panelMidi.assign(bytes, bytes + count);
+    if ((bytes[0] & 0xf0) == 0x80) ++noteOffs;
+}
 unsigned smcpad_hw_trs_write(const uint8_t *, unsigned count) { return count; }
 void smcpad_hw_rgb_set(uint8_t index, unsigned rgb) { padLights[index] = rgb; }
 uint8_t smcpad_hw_rgb_show() { return 1; }
@@ -59,6 +64,14 @@ int syscfg_read(uint16_t key, void *data, uint16_t count) {
     return count;
 }
 int syscfg_write(uint16_t key, void *data, uint16_t count) {
+    if (allowProfileSave && key == jp::STORE_DEVICE && count == sizeof(panelDevice)) {
+        std::memcpy(panelDevice, data, count);
+        return count;
+    }
+    if (allowProfileSave && key == jp::STORE_DEVICE + 1 && count == sizeof(panelProfile)) {
+        std::memcpy(panelProfile, data, count);
+        return count;
+    }
     assert(key == settingsKey && count == 3);
     if (failLightWrite) return -1;
     const auto *bytes = static_cast<const uint8_t *>(data);
@@ -223,6 +236,50 @@ static void checkTwoLevelLights() {
     const uint8_t hello[] = {0xf0, 0x7d, 0x4a, 0x50, jp::CMD_HELLO, 0xf7};
     jp_input(jp::Engine::PORT_USB, hello, sizeof hello);
     assert(panelMidi[18] == 0 && panelMidi[19] == 44 && panelMidi[20] == 93);
+    assert(panelMidi[21] == 1);
+}
+
+static void checkIndividualPadLights() {
+    jp::Profile p;
+    jp::defaultProfile(p, jp::SIDE_RIGHT);
+    p.ledMode = jp::LED_LOCAL;
+    for (int q = 0; q < jp::PADS; ++q)
+        p.ctl[q] = {jp::MSG_NOTE, 3, uint8_t(40 + q), jp::MODE_MOMENTARY, 2, 2, 0, jp::PAD_LIGHT_INHERIT};
+    p.ctl[0].d = jp::PAD_LIGHT_OFF;
+    p.ctl[1].d = jp::PAD_LIGHT_ON;
+    jp::serializeProfile(p, panelProfile);
+    savedLights = {1, 18, 96}; // inherited 0.8.5 setting
+    jp_start(0);
+    assert(padLights[0] == jp::paletteRgb(2, 32));
+    assert(padLights[1] == jp::paletteRgb(2, 18));
+    assert(padLights[2] == jp::paletteRgb(2, 18));
+    jp_pad(0, 900, 1);
+    jp_pad(0, 900, 30);
+    const int before = noteOffs;
+    p.ctl[0].d = jp::PAD_LIGHT_ON;
+    p.ctl[1].d = jp::PAD_LIGHT_OFF;
+    jp::serializeProfile(p, panelProfile);
+    std::vector<uint8_t> request = {0xf0, 0x7d, 0x4a, 0x50, jp::CMD_SET_PROFILE, 0};
+    uint8_t packed[2000];
+    const size_t size = jp::pack7(panelProfile, sizeof panelProfile, packed);
+    request.insert(request.end(), packed, packed + size);
+    request.push_back(0xf7);
+    jp_input(jp::Engine::PORT_BLE_CFG, request.data(), request.size());
+    jp_tick(31);
+    assert(noteOffs == before);
+    assert(padLights[0] == jp::paletteRgb(2, 96));
+    assert(padLights[1] == jp::paletteRgb(2, 32));
+    jp_pad(0, 0, 32);
+    assert(noteOffs == before + 1);
+    // Destroy the old flash snapshot. SAVE must recreate it from the edited profile.
+    std::memset(panelProfile, 0, sizeof panelProfile);
+    const uint8_t save[] = {0xf0, 0x7d, 0x4a, 0x50, jp::CMD_SAVE, 0xf7};
+    allowProfileSave = true;
+    jp_input(jp::Engine::PORT_USB, save, sizeof save);
+    allowProfileSave = false;
+    jp_start(0);
+    assert(padLights[0] == jp::paletteRgb(2, 18));
+    assert(padLights[1] == jp::paletteRgb(2, 32));
 }
 
 int main() {
@@ -231,6 +288,7 @@ int main() {
             for (const uint8_t type : {jp::MSG_NOTE, jp::MSG_CC})
                 checkPhysicalLights(side, mode, type);
     checkTwoLevelLights();
+    checkIndividualPadLights();
 
     factory005::BluetoothPanel panel(100);
     assert(!panel.sampleDue(119));

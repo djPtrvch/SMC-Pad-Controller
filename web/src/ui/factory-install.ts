@@ -32,23 +32,21 @@ let logView: HTMLPreElement | undefined
 let selectLoader: SelectLoader | null = null
 let cancelLoader: (() => void) | undefined
 let selectingLoader = false
-let loaderSearchAttempted = false
 export const factoryBluetoothBusy = () => busy
 
-async function chooseLoader(unfiltered = false) {
+async function chooseLoader() {
   if (!selectLoader || selectingLoader) return
   selectingLoader = true
   try {
-    const selection = selectLoader(unfiltered)
+    const selection = selectLoader()
     changed()
     if (!await selection && busy)
-      status = t('Loader search ended. Search again or show all Bluetooth devices.')
+      status = t('Select the Bluetooth loader to try again.')
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
     log(`Loader selection: ${reason}`)
     status = `${t('Choose the factory loader to continue')} · ${reason}`
   } finally {
-    loaderSearchAttempted = true
     selectingLoader = false
     changed()
   }
@@ -328,7 +326,7 @@ async function flash(selected: BluetoothDevice, image: Uint8Array, expected: str
       if (reconnecting) {
         writing = true
         percent = firmwareProgress(percent ?? 0, 100, 'prepare')
-        status = t('Looking for the Bluetooth loader')
+        status = t('Choose the factory loader to continue')
       } else {
         // The SDK reports a separate percentage for each part.
         const preparing = !writing && type === 0 // UPGRADE_TYPE_CHECK_FILE
@@ -339,7 +337,6 @@ async function flash(selected: BluetoothDevice, image: Uint8Array, expected: str
     }, log, (next, cancel) => {
       selectLoader = next
       cancelLoader = cancel
-      loaderSearchAttempted = false
       if (next) status = t('Choose the factory loader to continue')
       changed()
     })
@@ -433,9 +430,7 @@ export function factoryInstallSection() {
     selectLoader ? h('div', { class: 'row' },
       h('p', { class: 'hint' }, 'Expected Bluetooth loader name: SMC Pad'),
       h('button', { class: 'primary', disabled: selectingLoader, onclick: () => void chooseLoader() },
-        loaderSearchAttempted ? 'SEARCH FOR FACTORY LOADER AGAIN' : 'CHOOSE BLUETOOTH LOADER'),
-      loaderSearchAttempted ? h('button', { disabled: selectingLoader, onclick: () => void chooseLoader(true) },
-        'CHOOSE LOADER FROM ALL BLUETOOTH DEVICES') : null,
+        'CHOOSE BLUETOOTH LOADER'),
       h('button', { disabled: selectingLoader, onclick: () => cancelLoader?.() },
         'STOP WAITING FOR FACTORY LOADER')) : null,
     percent === undefined ? null : h('progress', { max: 100, value: percent }),

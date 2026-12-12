@@ -76,7 +76,7 @@ private:
     Hal &hal;
     Device dev;
 #ifdef JAMBO_FACTORY_005
-    uint8_t padLights[3] = {0, 24, 127};  // enabled, inactive level, active level
+    uint8_t padLights[3] = {0, 24, 127};  // legacy default, inactive level, active level
 #endif
     Profile prof[PROFILES];
     uint8_t lut[128];
@@ -153,7 +153,7 @@ private:
     void handleSysex(const uint8_t *msg, int len);
     void updateLeds();
     uint32_t padColor(int pad);
-    uint32_t padShade(uint8_t palette, uint8_t level);
+    uint32_t padShade(uint8_t palette, uint8_t level, bool twoLevel);
     void checkMenu();
     int menuSlot(int pad) const;    // 0..3 when the pad is in the top row, else -1
     int rootSlot(int pad) const;    // 0..11 (C..B) for the three lower rows, else -1

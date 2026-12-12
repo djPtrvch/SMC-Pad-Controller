@@ -263,6 +263,9 @@ it('reads pad brightness only from firmware that reports it and writes all setti
   settings.writeValueWithoutResponse.mockImplementationOnce(async () =>
     settings.notify(sysex(CMD.HELLO | REPLY, [...hello, 1, 25, 110])))
   expect((await pad.hello()).padLights).toEqual({ enabled: true, inactive: 25, active: 110 })
+  settings.writeValueWithoutResponse.mockImplementationOnce(async () =>
+    settings.notify(sysex(CMD.HELLO | REPLY, [0, 0, 8, 6, ...hello.slice(4), 1, 25, 110, 1])))
+  expect((await pad.hello()).individualPadLights).toBe(true)
   settings.writeValueWithoutResponse.mockImplementationOnce(async request => {
     expect(request).toEqual(sysex(CMD.SET_PAD_LIGHTS, [0, 25, 110]))
     settings.notify(sysex(CMD.SET_PAD_LIGHTS | REPLY, [0]))

@@ -8,7 +8,7 @@ Implementations: firmware/JamboPad/jp_engine.cpp, web/src/protocol.ts.
 
 | cmd | name | data | reply data |
 |---|---|---|---|
-| 01 | HELLO | — | status, fw major, minor, patch, format version, side, active profile, profile count, MIDI OUT thru, controls to MIDI OUT, layer, Bluetooth on, optional side confirmed (factory 0.8.4+), optional pad lighting enabled, inactive level, active level (factory 0.8.5+) |
+| 01 | HELLO | — | status, fw major, minor, patch, format version, side, active profile, profile count, MIDI OUT thru, controls to MIDI OUT, layer, Bluetooth on, optional side confirmed (factory 0.8.4+), optional legacy pad lighting enabled, inactive level, active level (factory 0.8.5+), optional individual pad lighting supported (1, factory 0.8.6+) |
 | 02 | GET_PROFILE | p | status, p, profile (packed, 1782 bytes) |
 | 03 | SET_PROFILE | p, profile (packed) | status, p — applied at once if p is active; kept in RAM until SAVE |
 | 04 | SAVE | — | status — writes the device settings and changed profiles to flash |
@@ -69,7 +69,7 @@ Implementations: firmware/JamboPad/jp_engine.cpp, web/src/protocol.ts.
 | 1555 | 4 | KEYS: root 0–11, scale (index, list below), octave 0–7, follow the app 0/1 |
 
 Control (8 bytes): type (0 OFF, 1 NOTE, 2 CC, 3 PC, 4 ACTION — buttons only; knobs — OFF or CC), channel 0–15, number, mode, a, b, c, d.
-- pad: mode 0 MOMENTARY / 1 TOGGLE; a idle colour, b pressed colour, c host colour (palette 0–15).
+- pad: mode 0 MOMENTARY / 1 TOGGLE; a idle colour, b pressed colour, c host colour (palette 0–15). In the first 16 controls, d sets two-level lighting for that physical pad across all banks (factory 0.8.6+). Values are 0 inherit legacy device mode, 1 off, 2 on.
 - button: mode 0 MOMENTARY / 1 TOGGLE; ACTION: number 0 PAD BANK (a = bank 0–9), 1 OCTAVE UP, 2 OCTAVE DOWN (KEYS), 4 BLUETOOTH (on / off; lit while on), 5 PROFILE (a = profile 0–3, all the settings), 6 SCALE (held: the 11 lowest pads, from the bottom-left as the unit sits, are the scales in the list order below; a tap picks one, event 67), 3 KEY NOTE (held: the three lower rows of pads are C … B as the unit sits, from the bottom-left; a tap picks the key note, event 65).
 - knob: mode 0 ABSOLUTE, 1 RELATIVE OFFSET 64, 2 RELATIVE 2'S COMPLEMENT, 3 RELATIVE SIGNED BIT; a min, b max (a > b — inverted), c speed (steps per detent, 1–16).
 

@@ -1,7 +1,7 @@
 import { connectRcsp } from './rcsp-gatt'
 import { chooseBluetoothDevice } from './device'
 import { withBleDeadline } from './ble-deadline'
-import { authorizedLoader, loaderAdvertisement, rememberLoader, sameController, type LoaderIdentity } from './rcsp-loader'
+import { sameController, type LoaderIdentity } from './rcsp-loader'
 import { readStock005 } from './stock-image'
 import { isDiagnosticPacket, rcspTrace, type OtaLog } from './rcsp-trace'
 import { BluetoothDevice as Peer, OTAWrapper, OtaConfig, OtaError, OtaLog as sdkLog, type OTAUpgradeCallback, type UpgradeType } from './vendor/jieli/jl_ota_2.2.0_ota.esm.js'
@@ -11,7 +11,7 @@ import { BluetoothDevice as Peer, OTAWrapper, OtaConfig, OtaError, OtaLog as sdk
 // would bypass the controller's bootloader selection and flow control.
 type Progress = (percent: number, reconnecting?: boolean, type?: UpgradeType) => void
 
-export type SelectLoader = (unfiltered?: boolean) => Promise<boolean>
+export type SelectLoader = () => Promise<boolean>
 type ChooseLoader = (select: SelectLoader | null, cancel?: () => void) => void
 type RecoveryMode = { mandatoryUpgradeFlag: number; isNeedBootLoader: boolean; isSupportDoubleBackup: boolean }
 type Transfer = { image: Uint8Array; progress: Progress; chooseLoader: ChooseLoader; direct?: 'stock' | 'jambopad' }
@@ -173,14 +173,13 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
             deviceBleMac: info.deviceBleMac ?? initialInfo?.bleAddr,
             deviceSppMac: info.deviceSppMac ?? initialInfo?.edrAddr,
           }
-          const advertisement = loaderAdvertisement(identity)
           let selecting = false
           let resumed = false
           // Keep the image and identity while the user searches. The SDK has its own 80 s reconnect timer.
           clearTimeout(timer)
           waitingForLoader = true
-          trace.stage(`waiting for OTA loader selection · advertisement filter=${!!advertisement}`)
-          async function resume(selected: BluetoothDevice, matchedAdvertisement = false) {
+          trace.stage('waiting for OTA loader selection')
+          async function resume(selected: BluetoothDevice) {
             if (!active) return false
             closeChannel()
             validatingLoader = true
@@ -194,7 +193,7 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
               if (!active) return false
               if (!authenticated || target?.mandatoryUpgradeFlag !== 1)
                 throw new Error('Selected device did not authenticate in OTA loader mode')
-              if (!matchedAdvertisement && !sameController(device.id, selected.id, identity, target))
+              if (!sameController(device.id, selected.id, identity, target))
                 throw new Error('Selected loader does not match the original controller')
               if (sdkReconnectExpired && !isStockRecoveryLoader(target))
                 throw new Error('Direct OTA requires an authenticated single-bank mandatory loader')
@@ -207,7 +206,6 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
               rejectCandidate = undefined
               validatingLoader = false
             }
-            rememberLoader(device, selected)
             resumed = true
             waitingForLoader = false
             chooseLoader(null)
@@ -224,37 +222,17 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
             }
             return true
           }
-          const showChooser = () => chooseLoader(async (unfiltered = false) => {
+          progress(0, true)
+          chooseLoader(async () => {
             if (!active || selecting || resumed) return false
             selecting = true
             try {
-              const filter = unfiltered ? undefined : advertisement
-              const selected = await chooseBluetoothDevice(filter ? {
-                filters: [{ manufacturerData: [filter] }],
-                optionalServices: [0xae00],
-              } : { acceptAllDevices: true, optionalServices: [0xae00] })
-              return !!selected && await resume(selected, !!filter)
+              const selected = await chooseBluetoothDevice({ acceptAllDevices: true, optionalServices: [0xae00] })
+              return !!selected && await resume(selected)
             } finally {
               selecting = false
             }
           }, () => reject(new Error('Stopped waiting for the factory loader')))
-          progress(0, true)
-          void withBleDeadline(2000, () => 'checking authorized Bluetooth devices',
-            () => authorizedLoader(device)).catch(() => undefined).then(async known => {
-            if (!active) return
-            if (known) {
-              trace.stage('Connecting to the previously authorized factory loader')
-              try {
-                if (await resume(known)) return
-              } catch (error) {
-                log(`Automatic loader connection: ${error instanceof Error ? error.message : String(error)}`)
-              }
-            }
-            if (active) {
-              trace.stage('waiting for OTA loader selection')
-              showChooser()
-            }
-          })
         },
         onReadData: (offset, size) => {
           if (firstRead) {

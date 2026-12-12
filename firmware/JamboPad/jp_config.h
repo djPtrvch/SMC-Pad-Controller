@@ -9,7 +9,7 @@ namespace jp {
 
 // Factory OTA builds have a distinct version from the open-smc-pad DFU build.
 #ifdef JAMBO_FACTORY_005
-static const uint8_t FW_MAJOR = 0, FW_MINOR = 8, FW_PATCH = 5;
+static const uint8_t FW_MAJOR = 0, FW_MINOR = 8, FW_PATCH = 6;
 #else
 static const uint8_t FW_MAJOR = 0, FW_MINOR = 7, FW_PATCH = 0;
 #endif
@@ -43,12 +43,14 @@ enum Curve : uint8_t {
 };
 enum AftertouchMode : uint8_t { AT_OFF = 0, AT_CHANNEL = 1, AT_POLY = 2 };
 enum LedMode : uint8_t { LED_LOCAL = 0, LED_HOST = 1, LED_BOTH = 2 };
+enum PadLightMode : uint8_t { PAD_LIGHT_INHERIT = 0, PAD_LIGHT_OFF = 1, PAD_LIGHT_ON = 2 };
 enum LayerType : uint8_t { LAYER_OFF = 0, LAYER_CUSTOM = 1, LAYER_KEYS = 2 };
 enum KeysLayout : uint8_t { KEYS_CHROMATIC = 0, KEYS_IN_KEY = 1 };
 enum Thru : uint8_t { THRU_OFF = 0, THRU_CLOCK = 1, THRU_ALL = 2 };
 
 // One control (8 bytes on the wire). Meaning of a..d:
 //   pad     a = idle colour, b = pressed colour, c = host colour (palette 0..15)
+//           d = PadLightMode on the first 16 controls, indexed by physical pad across all banks
 //   button  type ACTION: number = Action, a = layer (ACT_LAYER)
 //   knob    a = min, b = max (min > max: inverted), c = speed (steps per detent, 1..16)
 struct Control {

@@ -157,7 +157,8 @@ export class Device {
     if (d[4] !== Side.RIGHT && d[4] !== Side.LEFT) throw new DeviceError('Controller reported an invalid side');
     return { fw: `${d[0]}.${d[1]}.${d[2]}`, format: d[3], side: d[4] as Side, active: d[5], profiles: d[6], thru: d[7], controlsOut: d[8], layer: d[9], ble: d[10] ?? 0,
       sideAssigned: d[11] === undefined ? undefined : d[11] === 1,
-      padLights: d.length >= 15 ? { enabled: d[12] === 1, inactive: d[13], active: d[14] } : undefined };
+      padLights: d.length >= 15 ? { enabled: d[12] === 1, inactive: d[13], active: d[14] } : undefined,
+      individualPadLights: d[15] === 1 };
   }
 
   async getProfile(i: number): Promise<Profile> {

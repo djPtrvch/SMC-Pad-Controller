@@ -191,7 +191,8 @@ void sanitize(Profile &p) {
         } else {
             if (x.type > MSG_PC) x.type = MSG_OFF;
             if (x.mode > MODE_TOGGLE) x.mode = MODE_MOMENTARY;
-            x.a &= 0x0F; x.b &= 0x0F; x.c &= 0x0F; x.d = 0;
+            x.a &= 0x0F; x.b &= 0x0F; x.c &= 0x0F;
+            if (c >= PADS || x.d > PAD_LIGHT_ON) x.d = PAD_LIGHT_INHERIT;
         }
     }
     if (p.ledMode > LED_BOTH) p.ledMode = LED_BOTH;

@@ -45,6 +45,7 @@ export const PALETTE = [
 export const PALETTE_NAMES = ['OFF', 'WHITE', 'RED', 'ORANGE-RED', 'ORANGE', 'YELLOW', 'LIME', 'GREEN', 'MINT', 'CYAN', 'SKY', 'BLUE', 'INDIGO', 'VIOLET', 'MAGENTA', 'PINK'];
 
 export interface Control { type: number; channel: number; number: number; mode: number; a: number; b: number; c: number; d: number }
+export enum PadLightMode { Inherit, Off, On } // byte d of the first 16 controls, shared across pad banks
 export interface Sensitivity {
   onThreshold: number; offThreshold: number; fullScale: number; attackMs: number;
   curve: number; velMin: number; velMax: number; fixedVelocity: number; custom: number[];
@@ -157,7 +158,8 @@ export function sanitize(p: Profile): void {
     } else {
       if (x.type > 3) x.type = 0;
       if (x.mode > 1) x.mode = 0;
-      x.a &= 15; x.b &= 15; x.c &= 15; x.d = 0;
+      x.a &= 15; x.b &= 15; x.c &= 15;
+      if (c >= PADS || x.d > PadLightMode.On) x.d = PadLightMode.Inherit;
     }
   });
   if (p.ledMode > 2) p.ledMode = 2;
@@ -356,4 +358,4 @@ export function parseSysex(m: Uint8Array): { cmd: number; data: Uint8Array } | n
 }
 
 export interface PadLights { enabled: boolean; inactive: number; active: number }
-export interface Hello { fw: string; format: number; side: Side; active: number; profiles: number; thru: number; controlsOut: number; layer: number; ble: number; sideAssigned?: boolean; padLights?: PadLights }
+export interface Hello { fw: string; format: number; side: Side; active: number; profiles: number; thru: number; controlsOut: number; layer: number; ble: number; sideAssigned?: boolean; padLights?: PadLights; individualPadLights?: boolean }
