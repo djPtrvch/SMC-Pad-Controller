@@ -33,9 +33,13 @@ function padBrightness(u: Unit) {
   const lights = hello?.padLights;
   if (!dev?.connected || !hello || !lights) return null;
   const update = (next: Partial<PadLights>) => {
-    if (app.busy || !dev.connected) return;
-    const settings = { ...lights, ...next };
-    if (settings.enabled === lights.enabled && settings.inactive === lights.inactive && settings.active === lights.active) return;
+    // The focused numeric input can keep its existing DOM through an ACK.
+    const current = hello.padLights;
+    if (!current || app.busy || !dev.connected) return;
+    const settings = { ...current, ...next };
+    if (next.inactive !== undefined) settings.inactive = Math.min(settings.inactive, current.active - 1);
+    if (next.active !== undefined) settings.active = Math.max(settings.active, current.inactive + 1);
+    if (settings.enabled === current.enabled && settings.inactive === current.inactive && settings.active === current.active) return;
     void run('pad brightness', async () => {
       await dev.setPadLights(settings);
       hello.padLights = settings;
