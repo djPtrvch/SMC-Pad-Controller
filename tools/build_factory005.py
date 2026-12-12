@@ -10,7 +10,7 @@ from uuid import UUID
 
 ROOT = Path(__file__).resolve().parents[1]
 BOARD = Path("apps/spp_and_le/board/br25")
-VERSION = "0.8.4"
+VERSION = "0.8.5"
 
 
 def replace(text, old, new):
@@ -94,6 +94,9 @@ def main():
     mk = board / "Makefile"
     sources = " ".join(str(BOARD / f"{name}.cpp") for name in ("jp_config", "jp_engine", "jp_board"))
     text = replace(mk.read_text(), "cpp_SRC_FILES :=", "cpp_SRC_FILES := " + sources)
+    # Leave room for the stock resources in the smaller 005 OTA partition.
+    text = replace(text, "--plugin-opt=-inline-threshold=5", "--plugin-opt=-inline-threshold=0")
+    text = replace(text, "--plugin-opt=-inline-max-allocated-size=32", "--plugin-opt=-inline-max-allocated-size=8")
     mk.write_text(replace(text, "CXXFLAGS :=", "CXXFLAGS := -DJAMBO_FACTORY_005 -std=c++11 -fno-rtti -fno-exceptions"))
     subprocess.run(["make", f"TOOL_DIR={args.compiler_bin.resolve()}", "pre_build"], cwd=board, check=True)
     subprocess.run(["make", "-j4", f"TOOL_DIR={args.compiler_bin.resolve()}",

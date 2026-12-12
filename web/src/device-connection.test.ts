@@ -253,6 +253,24 @@ it('confirms 0.8.2 over the live settings subscription then hands off the same G
   channel.close()
 })
 
+it('reads pad brightness only from firmware that reports it and writes all settings together', async () => {
+  const { device, channels } = gattHarness()
+  const pad = new Device(await bluetoothLink(device))
+  const [settings] = channels
+  const hello = [0, 0, 8, 5, FORMAT_VERSION, Side.RIGHT, 0, 4, 0, 0, 0, 1, 1]
+  settings.writeValueWithoutResponse.mockImplementationOnce(async () => settings.notify(sysex(CMD.HELLO | REPLY, hello)))
+  expect((await pad.hello()).padLights).toBeUndefined()
+  settings.writeValueWithoutResponse.mockImplementationOnce(async () =>
+    settings.notify(sysex(CMD.HELLO | REPLY, [...hello, 1, 25, 110])))
+  expect((await pad.hello()).padLights).toEqual({ enabled: true, inactive: 25, active: 110 })
+  settings.writeValueWithoutResponse.mockImplementationOnce(async request => {
+    expect(request).toEqual(sysex(CMD.SET_PAD_LIGHTS, [0, 25, 110]))
+    settings.notify(sysex(CMD.SET_PAD_LIGHTS | REPLY, [0]))
+  })
+  await pad.setPadLights({ enabled: false, inactive: 25, active: 110 })
+  pad.close()
+})
+
 it('restores the active Identify state and routes pad events after a settings reconnect', async () => {
   vi.stubGlobal('window', globalThis)
   const bluetooth = { id: 'identified-right', name: 'JAMboPAD' } as BluetoothDevice

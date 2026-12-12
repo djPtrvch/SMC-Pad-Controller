@@ -9,7 +9,7 @@ namespace jp {
 
 // Factory OTA builds have a distinct version from the open-smc-pad DFU build.
 #ifdef JAMBO_FACTORY_005
-static const uint8_t FW_MAJOR = 0, FW_MINOR = 8, FW_PATCH = 4;
+static const uint8_t FW_MAJOR = 0, FW_MINOR = 8, FW_PATCH = 5;
 #else
 static const uint8_t FW_MAJOR = 0, FW_MINOR = 7, FW_PATCH = 0;
 #endif
@@ -152,5 +152,8 @@ int buttonAt(Side side, int slot);
 
 // ------------------------------------------------------------------ colours
 uint32_t paletteRgb(uint8_t index, uint8_t level);    // index 0..15, level 0..127 -> 0xRRGGBB
+#ifdef JAMBO_FACTORY_005
+uint32_t normalizeRgb(uint32_t color, uint8_t level);
+#endif
 
 }  // namespace jp

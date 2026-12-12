@@ -8,6 +8,13 @@ namespace jp {
 
 static const int BTN_PAD_BANK = 1, BTN_KNOB_BANK = 2;      // held together: the profile menu
 static const uint32_t MONITOR_MS = 33;
+#ifdef JAMBO_FACTORY_005
+static const int STORE_PAD_LIGHTS = STORE_DEVICE + PROFILES + 1;
+
+static bool validPadLights(const uint8_t *p) {
+    return p[0] <= 1 && p[1] > 0 && p[1] < p[2] && p[2] <= 127;
+}
+#endif
 
 static int clampInt(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
@@ -51,6 +58,10 @@ void Engine::loadAll() {
     if (hal.storeRead(STORE_DEVICE, buf, DEVICE_BYTES) != DEVICE_BYTES || !deserializeDevice(buf, dev)) {
         defaultDevice(dev);
     }
+#ifdef JAMBO_FACTORY_005
+    if (hal.storeRead(STORE_PAD_LIGHTS, buf, sizeof padLights) == sizeof padLights && validPadLights(buf))
+        memcpy(padLights, buf, sizeof padLights);
+#endif
     for (int i = 0; i < PROFILES; i++) {
         if (hal.storeRead(STORE_DEVICE + 1 + i, buf, PROFILE_BYTES) != PROFILE_BYTES ||
             !deserializeProfile(buf, prof[i])) {
@@ -518,7 +529,7 @@ void Engine::handleSysex(const uint8_t *m, int len) {
             uint8_t r[] = {ST_OK, FW_MAJOR, FW_MINOR, FW_PATCH, FORMAT_VERSION, dev.side, dev.active, PROFILES,
                            dev.thru, dev.controlsOut, (uint8_t)curLayer, dev.ble
 #ifdef JAMBO_FACTORY_005
-                           , (uint8_t)dev.sideAssigned
+                           , (uint8_t)dev.sideAssigned, padLights[0], padLights[1], padLights[2]
 #endif
             };
             sendSysex(CMD_HELLO | REPLY, r, sizeof r);
@@ -667,6 +678,18 @@ void Engine::handleSysex(const uint8_t *m, int len) {
             reply(cmd, ST_OK);
             break;
         }
+#ifdef JAMBO_FACTORY_005
+        case CMD_SET_PAD_LIGHTS:
+            if (n != (int)sizeof padLights || !validPadLights(pl)) { reply(cmd, ST_BAD_ARGS); break; }
+            if (hal.storeWrite(STORE_PAD_LIGHTS, pl, sizeof padLights) != sizeof padLights) {
+                reply(cmd, ST_STORE_ERROR);
+                break;
+            }
+            memcpy(padLights, pl, sizeof padLights);
+            ledDirty = true;
+            reply(cmd, ST_OK);
+            break;
+#endif
         default:
             break;
     }
@@ -687,24 +710,28 @@ void Engine::tick(uint32_t nowMs) {
     if (ledDirty) updateLeds();
 }
 
+uint32_t Engine::padShade(uint8_t palette, uint8_t level) {
+#ifdef JAMBO_FACTORY_005
+    // The high bit tags active pads. Low bits hold the original brightness.
+    if (padLights[0]) return paletteRgb(palette ? palette : 1, padLights[1 + (level >> 7)]);
+#endif
+    return paletteRgb(palette, level & 127);
+}
+
 uint32_t Engine::padColor(int pad) {
     const Profile &p = prof[dev.active];
     bool pressed = padState[pad] != PAD_IDLE && !menuPad[pad];
     if (menu) {
         int slot = menuSlot(pad);
-        return slot < 0 ? 0 : paletteRgb(slot == dev.active ? 1 : 11, slot == dev.active ? 127 : 24);
+        return slot < 0 ? 0 : padShade(slot == dev.active ? 1 : 11, slot == dev.active ? 255 : 24);
     }
-    if (scalePick >= 0) {
+    if (scalePick >= 0 || rootPick >= 0) {
         int k = rootSlot(pad);
-        if (k < 0 || k >= SCALE_COUNT) return 0;
-        if (pressed) return paletteRgb(1, 127);
-        return SCALE_MASKS[k] == keyMask ? paletteRgb(5, 127) : paletteRgb(9, 24);
-    }
-    if (rootPick >= 0) {
-        int k = rootSlot(pad);
-        if (k < 0) return 0;
-        if (pressed) return paletteRgb(1, 127);
-        return k == keyRoot ? paletteRgb(5, 127) : paletteRgb(1, 20);
+        bool scale = scalePick >= 0;
+        if (k < 0 || (scale && k >= SCALE_COUNT)) return 0;
+        if (pressed) return padShade(1, 255);
+        if (scale ? SCALE_MASKS[k] == keyMask : k == keyRoot) return padShade(5, 255);
+        return scale ? padShade(9, 24) : padShade(1, 20);
     }
     const Layer &l = p.layer[curLayer];
     if (l.type == LAYER_KEYS) {
@@ -712,20 +739,29 @@ uint32_t Engine::padColor(int pad) {
         padPosition((Side)dev.side, pad, row, col);
         int note = keysNote(l, keyRoot, keyMask, keyOctave, row, col, kind);
         if (note < 0) return 0;
-        if (pressed) return paletteRgb(l.pressedColor, 127);
-        if (kind == 2) return paletteRgb(l.rootColor, 127);
-        if (kind == 1) return paletteRgb(l.scaleColor, 40);
-        return paletteRgb(l.outColor, 12);
+        if (pressed) return padShade(l.pressedColor, 255);
+        if (kind == 2) return padShade(l.rootColor, 255);
+        if (kind == 1) return padShade(l.scaleColor, 40);
+        return padShade(l.outColor, 12);
     }
     int ctl = curLayer * PADS + pad;
     const Control &x = p.ctl[ctl];
     uint8_t value = hostVal[ctl];
-    if (p.ledMode == LED_HOST) return rgbOverrideOn[pad] ? rgbOverride[pad] : paletteRgb(x.c, value);
-    if (pressed && (x.mode != MODE_TOGGLE || toggled[ctl])) return paletteRgb(x.b, 127);
-    if (rgbOverrideOn[pad] && p.ledMode == LED_BOTH) return rgbOverride[pad];
-    if (value > 0 && p.ledMode == LED_BOTH) return paletteRgb(x.c, value);
-    if (toggled[ctl]) return paletteRgb(x.b, 64);
-    return paletteRgb(x.a, 32);
+    if (p.ledMode != LED_HOST && pressed && (x.mode != MODE_TOGGLE || toggled[ctl]))
+        return padShade(x.b, 255);
+    if (p.ledMode != LED_LOCAL) {
+        if (rgbOverrideOn[pad]) {
+            const uint32_t color = rgbOverride[pad];
+#ifdef JAMBO_FACTORY_005
+            if (padLights[0]) return color ? normalizeRgb(color, padLights[2]) : padShade(x.a, 32);
+#endif
+            return color;
+        }
+        if (value) return padShade(x.c, value | 128);
+        if (p.ledMode == LED_HOST) return padShade(x.c, 0);
+    }
+    if (toggled[ctl]) return padShade(x.b, 192);
+    return padShade(x.a, 32);
 }
 
 void Engine::updateLeds() {

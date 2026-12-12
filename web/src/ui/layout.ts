@@ -3,7 +3,7 @@
 import {
   ACTIONS, ACT_ROOT, ACT_SCALE, BUTTONS, BUTTON_COLORS, BUTTON_MODES, BUTTON_NAMES, CTL_BUTTON0, CTL_KNOB0, KEYS_LAYOUTS, KNOB_MODES, LAYERS, LAYER_CUSTOM, LAYER_KEYS, LAYER_OFF,
   LAYER_TYPES, LED_MODES, MSG_ACTION, MSG_TYPES, NOTE_NAMES, PADS, PALETTE_NAMES, Profile, SCALES, Side, cssColor, isButton, isKnob,
-  isPad, keysNote, knobPosition, noteName, padAt, padPosition, paletteRgb,
+  isPad, keysNote, knobPosition, noteName, padAt, padPosition, paletteRgb, type PadLights,
 } from '../protocol';
 import { Unit, app, changed, profileEdited, profileOf, run } from '../state';
 import { field, h, num, segmented, select, toggle } from './dom';
@@ -26,6 +26,27 @@ function rectRight(kind: 'pad' | 'button' | 'knob', i: number): Rect {
 function rectOf(side: Side, kind: 'pad' | 'button' | 'knob', i: number): Rect {
   const r = rectRight(kind, i);
   return side === Side.LEFT ? { x: W - r.x - r.w, y: H - r.y - r.h, w: r.w, h: r.h } : r;
+}
+
+function padBrightness(u: Unit) {
+  const { dev, hello } = u;
+  const lights = hello?.padLights;
+  if (!dev?.connected || !hello || !lights) return null;
+  const update = (next: Partial<PadLights>) => {
+    if (app.busy || !dev.connected) return;
+    const settings = { ...lights, ...next };
+    if (settings.enabled === lights.enabled && settings.inactive === lights.inactive && settings.active === lights.active) return;
+    void run('pad brightness', async () => {
+      await dev.setPadLights(settings);
+      hello.padLights = settings;
+    });
+  };
+  return h('div', {},
+    toggle('Two-level pad lighting', lights.enabled, enabled => update({ enabled })),
+    lights.enabled ? h('div', { class: 'row' },
+      field('Inactive pad brightness', num(lights.inactive, 1, lights.active - 1, inactive => update({ inactive }))),
+      field('Active pad brightness', num(lights.active, lights.inactive + 1, 127, active => update({ active }))),
+    ) : null);
 }
 
 function keysState(p: Profile) {
@@ -432,6 +453,7 @@ export function layoutPage(): HTMLElement {
     !sel || sel.side !== edited.side || isPad(sel.ctl) || (isButton(sel.ctl) && profileOf(edited).ctl[sel.ctl].type === MSG_ACTION && profileOf(edited).ctl[sel.ctl].number === 0)
       ? layerEditor(edited) : null,
     field(`PAD LIGHTS · ${cur.side === Side.LEFT ? 'LEFT CONTROLLER' : 'RIGHT CONTROLLER'}`, segmented(LED_MODES, profileOf(cur).ledMode, (v) => { profileOf(cur).ledMode = v; profileEdited(cur); })),
+    padBrightness(cur),
     h('p', { class: 'hint' }, 'Who lights the pads and buttons. LOCAL: the pad itself — a pad lights while pressed. HOST: only the app (JAMbo shows the steps, mutes, the selected track). BOTH: the app, and a pressed pad flashes too. Banks with KEYS always light the scale themselves.'),
   ];
   // units side by side (wide landscape): the editors below both; stacked (phone): right under the unit edited

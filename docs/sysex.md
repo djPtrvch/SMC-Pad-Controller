@@ -8,7 +8,7 @@ Implementations: firmware/JamboPad/jp_engine.cpp, web/src/protocol.ts.
 
 | cmd | name | data | reply data |
 |---|---|---|---|
-| 01 | HELLO | — | status, fw major, minor, patch, format version, side, active profile, profile count, MIDI OUT thru, controls to MIDI OUT, layer, Bluetooth on, optional side confirmed (factory 0.8.4+) |
+| 01 | HELLO | — | status, fw major, minor, patch, format version, side, active profile, profile count, MIDI OUT thru, controls to MIDI OUT, layer, Bluetooth on, optional side confirmed (factory 0.8.4+), optional pad lighting enabled, inactive level, active level (factory 0.8.5+) |
 | 02 | GET_PROFILE | p | status, p, profile (packed, 1782 bytes) |
 | 03 | SET_PROFILE | p, profile (packed) | status, p — applied at once if p is active; kept in RAM until SAVE |
 | 04 | SAVE | — | status — writes the device settings and changed profiles to flash |
@@ -24,6 +24,7 @@ Implementations: firmware/JamboPad/jp_engine.cpp, web/src/protocol.ts.
 | 0E | SET_LAYER | bank 0–9 | status — the pads show this layer (not OFF layers) |
 | 0F | SET_BLUETOOTH | 0/1 | status (sent before switching: off drops a Bluetooth connection) — saved |
 | 11 | DIN_OUT | MIDI bytes, packed (see Packing) | none — firmware 0.7.0 and later; see MIDI OUT |
+| 12 | SET_PAD_LIGHTS | enabled 0/1, inactive level, active level (1–127 with inactive below active) | status — saved and applied at once, factory 0.8.5+ |
 
 ## Events (device → host)
 
@@ -90,6 +91,8 @@ Aftertouch: (raw · gain/100 − threshold) · 127 / (full − threshold), 0..12
 ## Device settings (store key 30, 6 bytes)
 
 format version, side, active profile, MIDI OUT thru, controls to MIDI OUT, Bluetooth flags. Bit 0 is Bluetooth on (1 by default), bit 1 records an explicit side selection (factory 0.8.4+). Profiles — store keys 31–34.
+
+Factory 0.8.5+ uses store key 35 for the three pad lighting bytes. A missing record defaults to disabled, inactive level 24, active level 127.
 
 ## Geometry
 

@@ -1,7 +1,7 @@
 // Talking to a JAMboPAD over MIDI, Web Bluetooth, or the virtual device.
 import { withBleDeadline } from './ble-deadline';
 import {
-  CMD, EV, FORMAT_VERSION, Hello, PROFILE_BYTES, Profile, REPLY, Side, deserializeProfile, pack7, packedSize, parseSysex, serializeProfile, sysex, unpack7,
+  CMD, EV, FORMAT_VERSION, Hello, PadLights, PROFILE_BYTES, Profile, REPLY, Side, deserializeProfile, pack7, packedSize, parseSysex, serializeProfile, sysex, unpack7,
 } from './protocol';
 
 export interface Link {
@@ -156,7 +156,8 @@ export class Device {
     if (d[3] !== FORMAT_VERSION) throw new DeviceError(`the pad has firmware ${d[0]}.${d[1]}.${d[2]} (format ${d[3]}): update it (DEVICE → FIRMWARE)`);
     if (d[4] !== Side.RIGHT && d[4] !== Side.LEFT) throw new DeviceError('Controller reported an invalid side');
     return { fw: `${d[0]}.${d[1]}.${d[2]}`, format: d[3], side: d[4] as Side, active: d[5], profiles: d[6], thru: d[7], controlsOut: d[8], layer: d[9], ble: d[10] ?? 0,
-      sideAssigned: d[11] === undefined ? undefined : d[11] === 1 };
+      sideAssigned: d[11] === undefined ? undefined : d[11] === 1,
+      padLights: d.length >= 15 ? { enabled: d[12] === 1, inactive: d[13], active: d[14] } : undefined };
   }
 
   async getProfile(i: number): Promise<Profile> {
@@ -188,6 +189,8 @@ export class Device {
   factoryReset = () => this.request(CMD.FACTORY_RESET, [], 4000).then(() => undefined);
   bootloader = () => this.request(CMD.BOOTLOADER, [], 1500).then(() => undefined);
   setMidiOut = (thru: number, controlsOut: number) => this.request(CMD.SET_MIDI_OUT, [thru, controlsOut]).then(() => undefined);
+  setPadLights = (lights: PadLights) => this.request(CMD.SET_PAD_LIGHTS,
+    [Number(lights.enabled), lights.inactive, lights.active]).then(() => undefined);
   setBluetooth = (on: boolean) => this.request(CMD.SET_BLUETOOTH, [on ? 1 : 0]).then(() => undefined);
   setLayer = (l: number) => this.request(CMD.SET_LAYER, [l]).then(() => undefined);
   setScale(root: number, mask: number, octave: number) {

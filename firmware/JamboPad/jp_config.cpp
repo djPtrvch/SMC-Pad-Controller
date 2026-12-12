@@ -401,4 +401,15 @@ uint32_t paletteRgb(uint8_t index, uint8_t level) {
     return r << 16 | g << 8 | b;
 }
 
+#ifdef JAMBO_FACTORY_005
+uint32_t normalizeRgb(uint32_t color, uint8_t level) {
+    const uint8_t r = color >> 16, g = color >> 8, b = color;
+    uint8_t peak = r > g ? r : g;
+    if (b > peak) peak = b;
+    if (!peak) return 0;
+    const unsigned brightness = (unsigned)level * 255 / 127;
+    return ((r * brightness / peak) << 16) | ((g * brightness / peak) << 8) | (b * brightness / peak);
+}
+#endif
+
 }  // namespace jp

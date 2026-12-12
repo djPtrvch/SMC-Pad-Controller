@@ -30,6 +30,7 @@ enum Command : uint8_t {
     CMD_BOOTLOADER = 0x09, CMD_FACTORY_RESET = 0x0A, CMD_IDENTIFY = 0x0B,
     CMD_SET_SCALE = 0x0C, CMD_SET_MIDI_OUT = 0x0D, CMD_SET_LAYER = 0x0E, CMD_SET_BLUETOOTH = 0x0F,
     CMD_DIN_OUT = 0x11,             // packed MIDI bytes straight to MIDI OUT, no reply (fw 0.7)
+    CMD_SET_PAD_LIGHTS = 0x12,      // device-wide brightness for factory 005
     REPLY = 0x40,                   // a reply is the command | 0x40
     EV_PRESSURE = 0x60, EV_HIT = 0x61, EV_IDENTIFY = 0x62, EV_PROFILE = 0x63, EV_LAYER = 0x64, EV_ROOT = 0x65, EV_BLUETOOTH = 0x66, EV_SCALE = 0x67,
 };
@@ -74,6 +75,9 @@ private:
 
     Hal &hal;
     Device dev;
+#ifdef JAMBO_FACTORY_005
+    uint8_t padLights[3] = {0, 24, 127};  // enabled, inactive level, active level
+#endif
     Profile prof[PROFILES];
     uint8_t lut[128];
 
@@ -149,6 +153,7 @@ private:
     void handleSysex(const uint8_t *msg, int len);
     void updateLeds();
     uint32_t padColor(int pad);
+    uint32_t padShade(uint8_t palette, uint8_t level);
     void checkMenu();
     int menuSlot(int pad) const;    // 0..3 when the pad is in the top row, else -1
     int rootSlot(int pad) const;    // 0..11 (C..B) for the three lower rows, else -1

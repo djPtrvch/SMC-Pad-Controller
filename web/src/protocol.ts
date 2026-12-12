@@ -342,6 +342,7 @@ export const CMD = {
   MONITOR: 0x07, SET_RGB: 0x08, BOOTLOADER: 0x09, FACTORY_RESET: 0x0a, IDENTIFY: 0x0b,
   SET_SCALE: 0x0c, SET_MIDI_OUT: 0x0d, SET_LAYER: 0x0e, SET_BLUETOOTH: 0x0f,
   DIN_OUT: 0x11, // from the app (JAMbo): packed MIDI bytes to MIDI OUT, fw 0.7.0+
+  SET_PAD_LIGHTS: 0x12,
 } as const;
 export const REPLY = 0x40;
 export const EV = { PRESSURE: 0x60, HIT: 0x61, IDENTIFY: 0x62, PROFILE: 0x63, LAYER: 0x64, ROOT: 0x65, BLUETOOTH: 0x66, SCALE: 0x67 } as const;
@@ -354,4 +355,5 @@ export function parseSysex(m: Uint8Array): { cmd: number; data: Uint8Array } | n
   return { cmd: m[4], data: m.slice(5, m.length - 1) };
 }
 
-export interface Hello { fw: string; format: number; side: Side; active: number; profiles: number; thru: number; controlsOut: number; layer: number; ble: number; sideAssigned?: boolean }
+export interface PadLights { enabled: boolean; inactive: number; active: number }
+export interface Hello { fw: string; format: number; side: Side; active: number; profiles: number; thru: number; controlsOut: number; layer: number; ble: number; sideAssigned?: boolean; padLights?: PadLights }
