@@ -2,12 +2,12 @@
 // and the editors of a control, a layer and the KEYS scale.
 import {
   ACTIONS, ACT_KEYS, ACT_LAYER, ACT_MUTE, ACT_ROOT, ACT_SCALE, ACT_SEQ, ACT_TRACKS, BUTTONS, BUTTON_MODES, BUTTON_NAMES, CTL_BUTTON0, CTL_KNOB0, KEYS_LAYOUTS, KNOB_MODES, LAYERS, LAYER_CUSTOM, LAYER_KEYS, LAYER_OFF,
-  LAYER_TYPES, MSG_ACTION, MSG_TYPES, NOTE_NAMES, PADS, PALETTE_NAMES, Profile, SCALES, Side, cssColor, isButton, isKnob,
+  DIM_LED, SPECIAL_MODES, specialMapping, setSpecialMapping, LAYER_TYPES, MSG_ACTION, MSG_TYPES, NOTE_NAMES, PADS, PALETTE_NAMES, Profile, SCALES, Side, cssColor, isButton, isKnob,
   isPad, keysNote, knobPosition, noteName, padAt, padPosition, paletteRgb,
 } from '../protocol';
-import { isPickerPreview, padPreview, specialPadPreview } from '../pad-preview';
+import { isPickerPreview, padPreview, pickerPadPreview, specialPadPreview } from '../pad-preview';
 import { t } from '../i18n';
-import { Unit, app, changed, profileEdited, profileOf, run } from '../state';
+import { Unit, app, changed, profileEdited, profileOf, report, run } from '../state';
 import { field, h, num, segmented, select, toggle } from './dom';
 
 // A unit in the RIGHT orientation (as it comes, checked on the photo): knobs | pads | buttons.
@@ -57,6 +57,12 @@ function supportsModes(u: Unit) {
   return !u.hello || !!match && Number(match[1]) >= 6 || !!u.sim;
 }
 
+function supportsSpecialCC(u: Unit) {
+  return !u.hello || !!u.sim || u.hello.fw.startsWith('0.8.') && Number(u.hello.fw.split('.')[2]) >= 8;
+}
+
+let inspectedPad: { side: Side; button: number; action: number; slot: number } | undefined;
+
 function previewOf(u: Unit) {
   const selected = app.selected?.side === u.side ? app.selected.ctl : undefined;
   return padPreview(profileOf(u), u.layer, selected !== undefined && !factoryBluetoothKey(u, selected) ? selected : undefined);
@@ -83,7 +89,11 @@ function drawUnit(svg: SVGSVGElement, u: Unit, ox: number, onTap: (u: Unit, ctl:
   const root = s('g', { transform: `translate(${ox} 0)` });
   root.append(s('rect', { x: 2, y: 2, width: W - 4, height: H - 4, rx: 28, class: 'case' + (app.cur === u.side ? ' cur' : '') }));
   const mk = (ctl: number, r: Rect, draw: (g: SVGGElement, flash: boolean) => void) => {
-    const sel = app.selected?.side === u.side && app.selected.ctl === ctl;
+    const selected = app.selected;
+    const [row, col] = isPad(ctl) ? padPosition(u.side, ctl % PADS) : [-1, -1];
+    const sel = selected?.side === u.side && (selected.ctl === ctl ||
+      inspectedPad?.side === u.side && inspectedPad.button === selected.ctl && inspectedPad.action === action &&
+      row >= 0 && inspectedPad.slot === (3 - row) * 4 + col);
     const g = s('g', { class: 'ctl' + (sel ? ' sel' : '') });
     draw(g, now - (app.flash.get(`${u.side}:${ctl}`) ?? -1e9) < 600);
     g.addEventListener('pointerdown', () => onTap(u, ctl));
@@ -99,28 +109,20 @@ function drawUnit(svg: SVGSVGElement, u: Unit, ox: number, onTap: (u: Unit, ctl:
       let color = 0, level = 0, t1 = '', t2 = '';
       const [pr, pc] = padPosition(u.side, pad);
       const slot = (3 - pr) * 4 + pc;                  // from the bottom-left, as the unit sits
-      const special = specialPadPreview(action, slot);
-      if (action === ACT_ROOT) {
-        if (slot < 12) {
-          const cur = slot === ks.root;
-          color = cur ? 5 : ks.mask & (1 << ((slot + 12 - ks.root) % 12)) ? 1 : 0; level = 127;
-          t1 = NOTE_NAMES[slot]; t2 = cur ? 'key note' : '';
-        }
-      } else if (action === ACT_SCALE) {
-        if (slot < SCALES.length) {
-          const cur = SCALES[slot].mask === ks.mask;
-          color = cur ? 5 : 9; level = cur ? 127 : 24;
-          t1 = SCALES[slot].short; t2 = cur ? 'current' : '';
-        }
+      const special = specialPadPreview(p, u.side, action, slot, supportsSpecialCC(u));
+      if (action !== undefined && isPickerPreview(action)) {
+        const picker = pickerPadPreview(p, action, slot);
+        color = picker.color; level = 127;
+        t1 = picker.label; t2 = picker.selected ? 'current' : '';
       } else if (special) {
         t1 = special.label;
-        t2 = `ch ${special.channel}`;
+        t2 = `${special.type} ${special.number} · ch ${special.channel}`;
       } else if (keyboard) {
         const [row, col] = padPosition(u.side, pad);
         const { note, kind } = keysNote(layer, ks.root, ks.mask, ks.octave, row, col);
         if (note >= 0) {
           color = flash ? 5 : 1;
-          level = flash || kind ? 127 : 16;
+          level = flash || kind ? 127 : DIM_LED;
         }
         t1 = note >= 0 ? noteName(note) : '';
         t2 = kind === 2 ? 'root' : '';
@@ -134,7 +136,7 @@ function drawUnit(svg: SVGSVGElement, u: Unit, ox: number, onTap: (u: Unit, ctl:
       g.append(s('rect', { x: r.x, y: r.y, width: r.w, height: r.h, rx: 10, class: 'pad' + (flash ? ' flash' : '') }));
       const rgb = paletteRgb(color, level);
       const alpha = rgb ? 1 : 0;
-      if (color) g.append(s('rect', { x: r.x, y: r.y, width: r.w, height: r.h, rx: 10, fill: cssColor(rgb), 'fill-opacity': alpha.toFixed(2), class: 'led' }));
+      if (rgb) g.append(s('rect', { x: r.x, y: r.y, width: r.w, height: r.h, rx: 10, fill: cssColor(rgb), 'fill-opacity': alpha.toFixed(2), class: 'led' }));
       const lum = (((rgb >> 16) & 255) * 0.3 + ((rgb >> 8) & 255) * 0.59 + (rgb & 255) * 0.11) * alpha;
       const ink = lum > 140 ? ' ink-dark' : '';
       g.append(s('text', { x: r.x + r.w / 2, y: r.y + r.h / 2 - 4, class: 't1 on-pad' + ink }, t1));
@@ -182,7 +184,19 @@ function unitCard(u: Unit): HTMLElement {
   const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'unit' });
   drawUnit(svg, u, 0, (uu, ctl) => {
     const { action } = previewOf(uu);
-    if (isPad(ctl) && (specialPadPreview(action, 0) || action === ACT_KEYS || isPickerPreview(action))) return;
+    if (isPad(ctl)) {
+      const [row, col] = padPosition(uu.side, ctl % PADS);
+      const slot = (3 - row) * 4 + col;
+      const selected = app.selected;
+      if (selected && selected.side === uu.side && action !== undefined &&
+          specialPadPreview(profileOf(uu), uu.side, action, slot)) {
+        inspectedPad = { side: uu.side, button: selected.ctl, action, slot };
+        changed();
+        return;
+      }
+      if (action === ACT_KEYS || isPickerPreview(action)) return;
+    }
+    inspectedPad = undefined;
     app.selected = { side: uu.side, ctl };
     app.cur = uu.side;
     changed();
@@ -210,6 +224,41 @@ function colorSelect(value: number, onChange: (v: number) => void, extended: boo
 
 const channelSelect = (v: number, on: (v: number) => void) => select(Array.from({ length: 16 }, (_, i) => String(i + 1)), v, on);
 
+function specialEditor(u: Unit, ctl: number, action: number) {
+  const profile = profileOf(u);
+  const { channel, firstCC } = specialMapping(profile, u.side, action);
+  const other = app.units[1 - u.side];
+  const hasConflict = (ch: number, cc: number) => [u, other].some(unit => {
+    const p = profileOf(unit);
+    const overlaps = (otherCh: number, from: number, to: number) => ch === otherCh && from < cc + PADS && to >= cc;
+    return SPECIAL_MODES.some(mode => {
+      if (unit === u && mode === action) return false;
+      const m = specialMapping(p, unit.side, mode);
+      return overlaps(m.channel, m.firstCC, m.firstCC + PADS - 1);
+    }) || p.ctl.some((x, i) => x.type === 2 &&
+      (!isPad(i) || p.layer[Math.floor(i / PADS)].type === LAYER_CUSTOM) && overlaps(x.channel, x.number, x.number));
+  });
+  const change = (ch: number, cc: number) => {
+    if (hasConflict(ch, cc)) {
+      report(new Error(t('This CC range overlaps another assignment.')));
+      return;
+    }
+    app.error = '';
+    setSpecialMapping(profile, action, ch, cc);
+    profileEdited(u);
+  };
+  const slot = inspectedPad?.side === u.side && inspectedPad.action === action && inspectedPad.button === ctl
+    ? inspectedPad.slot : undefined;
+  const useCC = supportsSpecialCC(u);
+  const pad = slot === undefined ? undefined : specialPadPreview(profile, u.side, action, slot, useCC);
+  return [
+    useCC ? field('CHANNEL', channelSelect(channel, ch => change(ch, firstCC))) : null,
+    useCC ? field('FIRST CC', num(firstCC, 0, 112, cc => change(channel, cc)), `CC ${firstCC}–${firstCC + PADS - 1}`) : null,
+    useCC && hasConflict(channel, firstCC) ? h('p', { class: 'hint' }, 'This CC range overlaps another assignment.') : null,
+    pad ? h('p', { class: 'hint' }, `${pad.label} · ${t('CHANNEL')} ${pad.channel} · ${pad.type} ${pad.number}`) : null,
+  ];
+}
+
 let paletteField: 'a' | 'b' | 'c' | undefined;
 
 function controlEditor(u: Unit, ctl: number): HTMLElement {
@@ -234,10 +283,12 @@ function controlEditor(u: Unit, ctl: number): HTMLElement {
       const v = actions[index];
       if (v < 0) return;
       x.number = v;
+      inspectedPad = undefined;
       x.d = +(v === 0);
       x.a = v === 0 ? freeBank(p) : 0;
       if (v === 0) { prepareBank(p, x.a, u.side, profileOf(app.units[1 - u.side])); }
     }))));
+    if (x.number >= ACT_SEQ && x.number <= ACT_TRACKS) kids.push(...specialEditor(u, ctl, x.number));
     if (supportsModes(u) && x.number !== 1 && x.number !== 2 && x.number !== 4 && x.number !== 5)
       kids.push(field('MODE', segmented(BUTTON_MODES, x.mode, (v) => edit(() => { x.mode = v; }))));
     if (x.number === 0) kids.push(field('BANK', select(Array.from({ length: LAYERS }, (_, i) => String(i + 1)), x.a, (v) => edit(() => {

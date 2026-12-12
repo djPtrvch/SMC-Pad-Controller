@@ -10,7 +10,7 @@ from uuid import UUID
 
 ROOT = Path(__file__).resolve().parents[1]
 BOARD = Path("apps/spp_and_le/board/br25")
-VERSION = "0.8.7"
+VERSION = "0.8.8"
 
 
 def replace(text, old, new):
@@ -31,6 +31,28 @@ def main():
         shutil.copyfile(ROOT / "firmware/JamboPad" / name, board / name)
     for name in ("bt_button.h", "jp_board.cpp", "smcpad_app.c"):
         shutil.copyfile(ROOT / "firmware/factory005" / name, board / name)
+
+    # Latch each WS2812 frame with more than 280 us of low data at 6 MHz.
+    logic = board / "smcpad_logic.h"
+    logic.write_text(replace(logic.read_text(), "SMCPAD_WS_TAIL          2", "SMCPAD_WS_TAIL          240"))
+    hw = board / "smcpad_hw.c"
+    text = replace(hw.read_text(), "    if (p == 0) {\n        JL_PORTA->OUT &= ~A_BLED_COM0;\n"
+                   "    } else if (p == 1) {\n        JL_PORTC->OUT &= ~C_BLED_COM1;\n    } else {\n"
+                   "        JL_PORTC->OUT &= ~C_BLED_COM2;\n    }\n", "")
+    # Program the segment lines with all common lines off. Leave an empty phase blank.
+    text = replace(text, "    JL_PORTA->OUT &= ~clr;                              /* lit segments low */", """
+    if (clr) {
+        JL_PORTA->OUT &= ~clr;
+        if (p == 0) JL_PORTA->OUT &= ~A_BLED_COM0;
+        else JL_PORTC->OUT &= ~(p == 1 ? C_BLED_COM1 : C_BLED_COM2);
+    }""")
+    hw.write_text(text)
+    with TemporaryDirectory() as work:
+        led_test = Path(work) / "test_factory_led_wire"
+        subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-DSMCPAD_HOST_TEST",
+                        "-I", board, ROOT / "tests/host/test_factory_led_wire.c",
+                        board / "smcpad_logic.c", "-o", led_test], check=True)
+        subprocess.run([led_test], check=True)
 
     # Replace the vendor configuration service with the existing JAMboPAD service.
     # RCSP, BLE MIDI and their handles are independent of this part of the table.

@@ -57,6 +57,6 @@ it('keeps saved MIDI assignments while migrating old Bank actions and retaining 
   expect(migrated.ctl.slice(CTL_BUTTON0, CTL_KNOB0).find(x => x.type === MSG_ACTION)).toMatchObject({ d: 1, mode: 1 });
   expect(migrated.ctl[0]).toMatchObject({ a: 2, b: 34, c: 0 });
   expect(paletteRgb(0, 127)).toBe(0);
-  expect(paletteRgb(18, 127)).toBe(0x200000);
+  expect(paletteRgb(18, 127)).toBe(0x080000);
   expect(paletteRgb(34, 16)).toBe(0xff0000);
 });

@@ -17,6 +17,8 @@ export const MSG_ACTION = 4;
 export const ACTIONS = ['PAD BANK', 'OCTAVE UP', 'OCTAVE DOWN', 'KEY NOTE', 'BLUETOOTH', 'PROFILE (ALL SETTINGS)', 'SCALE', 'KEYBOARD', 'SEQUENCER', 'MUTE', 'TRACKS'] as const;
 export const ACT_LAYER = 0, ACT_ROOT = 3, ACT_BLUETOOTH = 4, ACT_PROFILE = 5, ACT_SCALE = 6;
 export const ACT_KEYS = 7, ACT_SEQ = 8, ACT_MUTE = 9, ACT_TRACKS = 10;
+export const SPECIAL_MODES = [ACT_SEQ, ACT_MUTE, ACT_TRACKS] as const;
+export const DIM_LED = 4;
 export const LAYER_TYPES = ['OFF', 'CUSTOM', 'KEYS'] as const;   // a layer is a pad bank in the interface
 export const LAYER_OFF = 0, LAYER_CUSTOM = 1, LAYER_KEYS = 2;
 export const KEYS_LAYOUTS = ['CHROMATIC', 'IN KEY'] as const;
@@ -131,12 +133,14 @@ export function sanitize(p: Profile): void {
   s.atThreshold = clamp(s.atThreshold, s.onThreshold, s.fullScale - 10);
   s.atIntervalMs = clamp(s.atIntervalMs, 2, 100);
   s.padGain = s.padGain.map((v) => clamp(v, 50, 200));
-  for (const l of p.layer) {
+  for (const [index, l] of p.layer.entries()) {
     if (l.type > 2) l.type = 0;
     l.channel &= 15;
     if (l.layout > 1) l.layout = 0;
     l.rowStep = clamp(l.rowStep, 1, 12);
-    l.rootColor &= 15; l.scaleColor &= 15; l.outColor &= 15; l.pressedColor &= 15;
+    l.rootColor &= 15; l.scaleColor &= 15;
+    if (index < SPECIAL_MODES.length && l.pressedColor === 0x80) l.outColor = clamp(l.outColor, 0, 112);
+    else { l.outColor &= 15; l.pressedColor &= 15; }
   }
   if (p.layer[0].type === LAYER_OFF) p.layer[0].type = LAYER_CUSTOM;
   p.ctl.forEach((x, c) => {
@@ -330,8 +334,22 @@ export function linearVelocity(s: Sensitivity, pad: number, peak: number): numbe
   return clamp(Math.trunc(((p - s.onThreshold) * 127) / (s.fullScale - s.onThreshold)), 1, 127);
 }
 
+export function specialMapping(p: Profile, side: Side, action: number) {
+  const mode = action - ACT_SEQ;
+  const layer = p.layer[mode];
+  return layer.pressedColor === 0x80 ? { channel: layer.scaleColor, firstCC: layer.outColor }
+    : { channel: (side === Side.LEFT ? 10 : 13) + mode, firstCC: 36 };
+}
+
+export function setSpecialMapping(p: Profile, action: number, channel: number, firstCC: number) {
+  const layer = p.layer[action - ACT_SEQ];
+  layer.scaleColor = channel;
+  layer.outColor = firstCC;
+  layer.pressedColor = 0x80;
+}
+
 export function paletteRgb(index: number, level: number): number {
-  if (index >= 16) level = index < 32 ? 16 : 127;
+  if (index >= 16) level = index < 32 ? DIM_LED : 127;
   const c = PALETTE[index & 15];
   level = Math.min(127, level);
   const r = Math.trunc((((c >> 16) & 255) * level) / 127), g = Math.trunc((((c >> 8) & 255) * level) / 127), b = Math.trunc(((c & 255) * level) / 127);

@@ -165,7 +165,13 @@ void sanitize(Profile &p) {
         l.channel &= 0x0F;
         if (l.layout > KEYS_IN_KEY) l.layout = KEYS_CHROMATIC;
         l.rowStep = clampU8(l.rowStep, 1, 12);
-        l.rootColor &= 0x0F; l.scaleColor &= 0x0F; l.outColor &= 0x0F; l.pressedColor &= 0x0F;
+        l.rootColor &= 0x0F;
+        if (L < 3 && l.pressedColor == 0x80) {
+            l.scaleColor &= 15;
+            l.outColor = clampU8(l.outColor, 0, 112);
+        } else {
+            l.scaleColor &= 15; l.outColor &= 15; l.pressedColor &= 15;
+        }
     }
     if (p.layer[0].type == LAYER_OFF) p.layer[0].type = LAYER_CUSTOM;     // there is always a layer
     for (int c = 0; c < CONTROLS; c++) {
@@ -428,6 +434,14 @@ uint8_t pressureLevel(const Sensitivity &s, int pad, uint16_t raw) {
     return clampU8((int)v, 0, 127);
 }
 
+// The first three banks' unused KEYS color bytes carry the three optional CC mappings.
+uint16_t specialMapping(const Profile &p, Side side, uint8_t action) {
+    const uint8_t mode = action - ACT_SEQ;
+    const Layer &l = p.layer[mode];
+    if (l.pressedColor == 0x80) return (uint16_t)l.scaleColor << 8 | l.outColor;
+    return (uint16_t)((side == SIDE_LEFT ? 10 : 13) + mode) << 8 | 36;
+}
+
 // ------------------------------------------------------------------ colours
 
 static const uint32_t PALETTE[16] = {
@@ -437,7 +451,7 @@ static const uint32_t PALETTE[16] = {
 
 uint32_t paletteRgb(uint8_t index, uint8_t level) {
     uint32_t c = PALETTE[index & 15];
-    if (index >= 16) level = index < 32 ? 16 : 127;
+    if (index >= 16) level = index < 32 ? DIM_LED : 127;
     if (level > 127) level = 127;
     uint32_t r = ((c >> 16) & 0xFF) * level / 127, g = ((c >> 8) & 0xFF) * level / 127, b = (c & 0xFF) * level / 127;
     return r << 16 | g << 8 | b;

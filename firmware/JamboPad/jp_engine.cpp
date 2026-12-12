@@ -94,10 +94,17 @@ void Engine::prepareProfileChange(const Profile *next) {
     const Profile &p = prof[dev.active];
     // A held note must be released on its old assignment, even if the new
     // profile uses a different channel, message type or physical mode.
-    releasePads();
+    for (int pad = 0; pad < PADS; ++pad) {
+        const int ctl = pressCtl[pad];
+        if (ctl == PRESS_KEYS || (ctl >= 0 && (!next || !sameBinding(p.ctl[ctl], next->ctl[ctl]))))
+            padOff(pad);
+    }
     for (int b = 0; b < BUTTONS; ++b) {
-        if (btnSent[b]) controlRelease(CTL_BUTTON0 + b);
-        btnSent[b] = false;
+        const int ctl = CTL_BUTTON0 + b;
+        if (btnSent[b] && (!next || !sameBinding(p.ctl[ctl], next->ctl[ctl]))) {
+            controlRelease(ctl);
+            btnSent[b] = false;
+        }
     }
     if (!next) {
         memset(rgbOverrideOn, 0, sizeof rgbOverrideOn);
@@ -109,6 +116,9 @@ void Engine::prepareProfileChange(const Profile *next) {
             memmove(modeButtons + i, modeButtons + i + 1, --modeDepth - i);
     }
     lengthPad = -1;
+    for (int mode = ACT_SEQ; mode <= ACT_TRACKS; ++mode)
+        if (!next || specialMapping(p, (Side)dev.side, mode) != specialMapping(*next, (Side)dev.side, mode))
+            specialFeedback[mode - ACT_SEQ] = 0;
     for (int c = 0; c < CTL_KNOB0; ++c) {
         if (next && sameBinding(p.ctl[c], next->ctl[c])) continue;
         toggled[c] = false;
@@ -195,8 +205,12 @@ int Engine::gridSlot(int pad) const {
     return (3 - row) * 4 + col;
 }
 
-static uint8_t specialChannel(uint8_t mode) {
-    return mode == ACT_SEQ ? 1 : mode == ACT_MUTE ? 4 : 5;
+void Engine::sendSpecialCC(int slot) {
+    const uint16_t mapping = specialMapping(prof[dev.active], (Side)dev.side, padMode);
+    const uint8_t status = 0xB0 | (mapping >> 8);
+    const uint8_t cc = (uint8_t)mapping + slot;
+    send(status, cc, 127, 3);
+    send(status, cc, 0, 3);
 }
 
 void Engine::specialPad(int pad, uint32_t now) {
@@ -222,10 +236,7 @@ void Engine::specialPad(int pad, uint32_t now) {
         }
         if (projectPort != PORTS && slot >= stepCount) return;
     }
-    const uint8_t ch = specialChannel(padMode);
-    const uint8_t note = 36 + slot;
-    send(0x90 | ch, note, 127, 3);
-    send(0x80 | ch, note, 0, 3);
+    sendSpecialCC(slot);
 }
 
 // ------------------------------------------------------------------ pads
@@ -361,8 +372,7 @@ void Engine::padOff(int pad) {
         menuPad[pad] = false;
         if (padMode == ACT_SEQ && !menu && gridSlot(pad) == 0) {
             if (lengthPad == -1 && (projectPort == PORTS || stepCount)) {
-                send(0x91, 36, 127, 3);
-                send(0x81, 36, 0, 3);
+                sendSpecialCC(0);
             }
             lengthPad = -1;
         }
@@ -552,6 +562,10 @@ void Engine::midiReset(Port port) {
     Parser &q = parser[port];
     q.runStatus = q.dataCount = 0;
     q.sysexLen = -1;
+    if (port != PORT_BLE_CFG) {
+        memset(specialFeedback, 0, sizeof specialFeedback);
+        ledDirty = true;
+    }
     if (projectPort != port) return;
     projectPort = PORTS;
     tracks = stepCount = muted = steps = 0;
@@ -611,18 +625,23 @@ void Engine::handleShort(uint8_t status, uint8_t d1, uint8_t d2) {
     uint8_t type = status & 0xF0, ch = status & 0x0F;
     uint8_t msgType;
     uint8_t value = d2;
-    if (projectPort == PORTS && (type == 0x90 || type == 0x80) &&
-        ch == 1 && d1 >= 36 && d1 < 52) {
-        const uint16_t bit = 1u << (d1 - 36);
-        if (type == 0x90 && d2) steps |= bit;
-        else steps &= ~bit;
-        ledDirty = true;
-    }
     if (type == 0x90) msgType = MSG_NOTE;
     else if (type == 0x80) { msgType = MSG_NOTE; value = 0; }
     else if (type == 0xB0) msgType = MSG_CC;
     else return;
     const Profile &p = prof[dev.active];
+    if (msgType == MSG_CC) {
+        for (int mode = ACT_SEQ; mode <= ACT_TRACKS; ++mode) {
+            const uint16_t mapping = specialMapping(p, (Side)dev.side, mode);
+            const unsigned slot = d1 - (uint8_t)mapping;
+            if (ch == mapping >> 8 && slot < PADS) {
+                const uint16_t bit = 1u << slot;
+                auto &feedback = specialFeedback[mode - ACT_SEQ];
+                feedback = value >= 64 ? feedback | bit : feedback & ~bit;
+                ledDirty = true;
+            }
+        }
+    }
     for (int c = 0; c < CTL_KNOB0; c++) {
         if (c < CTL_BUTTON0 && p.layer[c / PADS].type != LAYER_CUSTOM) continue;
         const Control &x = p.ctl[c];
@@ -715,6 +734,7 @@ void Engine::handleSysex(const uint8_t *m, int len, Port port) {
             uint8_t oldSide = dev.side;
             bool oldAssigned = dev.sideAssigned;
             dev.side = pl[0];
+            memset(specialFeedback, 0, sizeof specialFeedback);
             dev.sideAssigned = true;
             ledDirty = true;
             bool ok = saveDevice();
@@ -851,14 +871,20 @@ void Engine::tick(uint32_t nowMs) {
 }
 
 uint32_t Engine::specialColor(int slot) const {
+    if (projectPort == PORTS) {
+        // A positive mapped button value confirms this item; zero alone
+        // cannot distinguish an inactive item from a missing track or step.
+        if (!(specialFeedback[padMode - ACT_SEQ] & (1u << slot))) return 0;
+        return paletteRgb(padMode - ACT_SEQ == 2 ? 5 : padMode - ACT_SEQ + 1, 127);
+    }
     if (padMode == ACT_SEQ) {
-        if (projectPort != PORTS && slot >= stepCount) return 0;
+        if (slot >= stepCount) return 0;
         if (slot == playhead) return paletteRgb(5, 127);
-        return paletteRgb(1, (steps & (1u << slot)) ? 127 : projectPort != PORTS ? 3 : 0);
+        return paletteRgb(1, (steps & (1u << slot)) ? 127 : DIM_LED);
     }
     if (slot >= tracks) return 0;
-    if (padMode == ACT_MUTE) return paletteRgb(2, (muted & (1u << slot)) ? 127 : 16);
-    return slot == selectedTrack ? paletteRgb(5, 127) : paletteRgb(1, 16);
+    if (padMode == ACT_MUTE) return paletteRgb(2, (muted & (1u << slot)) ? 127 : DIM_LED);
+    return slot == selectedTrack ? paletteRgb(5, 127) : paletteRgb(1, DIM_LED);
 }
 
 uint32_t Engine::padColor(int pad) {
@@ -872,15 +898,12 @@ uint32_t Engine::padColor(int pad) {
     if (scalePick >= 0) {
         int k = rootSlot(pad);
         if (k < 0 || k >= SCALE_COUNT) return 0;
-        if (pressed) return paletteRgb(1, 127);
-        return SCALE_MASKS[k] == keyMask ? paletteRgb(5, 127) : paletteRgb(9, 24);
+        return paletteRgb(SCALE_MASKS[k] == keyMask ? 5 : 1, 127);
     }
     if (rootPick >= 0) {
         int k = rootSlot(pad);
         if (k < 0) return 0;
-        if (pressed) return paletteRgb(1, 127);
-        if (k == keyRoot) return paletteRgb(5, 127);
-        return (keyMask & (1u << ((k + 12 - keyRoot) % 12))) ? paletteRgb(1, 127) : 0;
+        return paletteRgb(k == keyRoot ? 5 : 1, 127);
     }
     if (padMode >= ACT_SEQ) return specialColor(gridSlot(pad));
     if (padMode == ACT_KEYS || p.layer[curLayer].type == LAYER_KEYS) {
@@ -889,7 +912,7 @@ uint32_t Engine::padColor(int pad) {
         padPosition((Side)dev.side, pad, row, col);
         int note = keysNote(l, keyRoot, keyMask, keyOctave, row, col, kind);
         if (note < 0) return 0;
-        return pressed ? paletteRgb(5, 127) : paletteRgb(1, kind ? 127 : 16);
+        return pressed ? paletteRgb(5, 127) : paletteRgb(1, kind ? 127 : DIM_LED);
     }
     int ctl = curLayer * PADS + pad;
     const Control &x = p.ctl[ctl];

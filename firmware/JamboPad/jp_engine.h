@@ -86,7 +86,7 @@ private:
     uint8_t modeDepth = 0;
     uint8_t padMode = 0; // zero means the current bank
     uint8_t tracks = 0, selectedTrack = 127, stepCount = 0, playhead = 127;
-    uint16_t muted = 0, steps = 0;
+    uint16_t muted = 0, steps = 0, specialFeedback[3] = {};
     Port projectPort = PORTS;
     int8_t lengthPad = -1;
     uint32_t lengthAt = 0;
@@ -147,6 +147,7 @@ private:
     const Layer &keyboardLayer() const;
     int gridSlot(int pad) const;
     void specialPad(int pad, uint32_t now);
+    void sendSpecialCC(int slot);
     uint32_t specialColor(int slot) const;
     void selectProfile(int i);
 #ifndef JAMBO_FACTORY_005

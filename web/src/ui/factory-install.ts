@@ -41,7 +41,7 @@ async function chooseLoader() {
     const selection = selectLoader()
     changed()
     if (!await selection && busy)
-      status = t('Select the Bluetooth loader to try again.')
+      status = t('Select the Bluetooth device to try again.')
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
     log(`Loader selection: ${reason}`)
@@ -431,7 +431,7 @@ export function factoryInstallSection() {
     selectLoader ? h('div', { class: 'row' },
       h('p', { class: 'hint' }, 'Expected Bluetooth loader name: SMC Pad'),
       h('button', { class: 'primary', disabled: selectingLoader, onclick: () => void chooseLoader() },
-        'CHOOSE BLUETOOTH LOADER'),
+        'Select Bluetooth device'),
       h('button', { disabled: selectingLoader, onclick: () => cancelLoader?.() },
         'STOP WAITING FOR FACTORY LOADER')) : null,
     percent === undefined ? null : h('progress', { max: 100, value: percent }),

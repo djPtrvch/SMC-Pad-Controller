@@ -1,6 +1,6 @@
 import {
-  ACT_KEYS, ACT_LAYER, ACT_MUTE, ACT_ROOT, ACT_SCALE, ACT_SEQ, ACT_TRACKS,
-  LAYER_KEYS, MSG_ACTION, PADS, type Profile, isButton, isPad,
+  ACT_KEYS, ACT_LAYER, ACT_ROOT, ACT_SCALE, ACT_SEQ, ACT_TRACKS,
+  LAYER_KEYS, MSG_ACTION, PADS, type Profile, Side, SCALES, NOTE_NAMES, isButton, isPad, specialMapping,
 } from './protocol';
 
 export function padPreview(profile: Profile, liveBank: number, selected?: number) {
@@ -13,13 +13,19 @@ export function padPreview(profile: Profile, liveBank: number, selected?: number
   return { bank, action, keyboard: action === ACT_KEYS || profile.layer[bank].type === LAYER_KEYS };
 }
 
-export function specialPadPreview(action: number | undefined, slot: number) {
-  switch (action) {
-    case ACT_SEQ: return { label: `STEP ${slot + 1}`, channel: 2 };
-    case ACT_MUTE: return { label: `MUTE ${slot + 1}`, channel: 5 };
-    case ACT_TRACKS: return { label: `TRACK ${slot + 1}`, channel: 6 };
-    default: return undefined;
-  }
+export function specialPadPreview(profile: Profile, side: Side, action: number | undefined, slot: number, useCC = true) {
+  if (action === undefined || action < ACT_SEQ || action > ACT_TRACKS) return undefined;
+  const label = `${['STEP', 'MUTE', 'TRACK'][action - ACT_SEQ]} ${slot + 1}`;
+  const { channel, firstCC } = specialMapping(profile, side, action);
+  return useCC ? { label, channel: channel + 1, number: firstCC + slot, type: 'CC' }
+    : { label, channel: [2, 5, 6][action - ACT_SEQ], number: 36 + slot, type: 'NOTE' };
+}
+
+export function pickerPadPreview(profile: Profile, action: number, slot: number) {
+  const root = action === ACT_ROOT;
+  const label = root ? NOTE_NAMES[slot] : SCALES[slot]?.short;
+  const selected = slot === (root ? profile.keys.root : profile.keys.scale);
+  return { label: label ?? '', selected: !!label && selected, color: label ? selected ? 5 : 1 : 0 };
 }
 
 export const isPickerPreview = (action: number | undefined) => action === ACT_ROOT || action === ACT_SCALE;
