@@ -98,7 +98,7 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
   }
   armTransferTimeout()
   const pause = () => new Promise(resolve => setTimeout(resolve, 250))
-  async function attach(selected = device, signal?: AbortSignal) {
+  async function attach(selected = device, signal?: AbortSignal, requireExistingConnection = false) {
     const candidate = new Peer(selected.id)
     peer = candidate
     authenticated = false
@@ -111,7 +111,7 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
       channel = undefined
       log('GATT connection closed')
       if (active) sdk.onConnectStateDisconnect(candidate)
-    }, log, inspectServices, signal)
+    }, log, inspectServices, signal, requireExistingConnection)
     if (signal?.aborted) { next.close(); signal.throwIfAborted() }
     if (!active) { next.close(); throw new Error('Transfer ended') }
     channel = next
@@ -130,7 +130,7 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
     throw new Error('RCSP initialization failed')
   }
   async function run() {
-    const initialInfo = await attach(device, signal)
+    const initialInfo = await attach(device, signal, !!transfer && !transfer.direct)
     if (!transfer || !bytes) {
       log('Read-only check complete. Update mode and firmware transfer were not requested.')
       return { info: initialInfo, authenticated }

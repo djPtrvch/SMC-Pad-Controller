@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { BLE_CHAR, BLE_SERVICE, Device, DeviceDisconnected, bluetoothLink, chooseSettingsDevice, pairMidiPorts } from './device'
-import { versionBeforeOta } from './factory-device'
+import { factoryVersion, versionBeforeOta } from './factory-device'
 import { CMD, EV, FORMAT_VERSION, REPLY, Side, parseSysex, sysex } from './protocol'
 import { connectRcsp } from './rcsp-gatt'
 import { app, attach, detach, profileEdited, releaseBluetoothSettings, saveProfiles } from './state'
@@ -24,9 +24,9 @@ class Characteristic extends EventTarget {
   }
 }
 
-function gattHarness() {
+function gattHarness(id = 'the-pad') {
   vi.stubGlobal('window', globalThis)
-  const device = Object.assign(new EventTarget(), { name: 'SMC-PAD', id: 'the-pad' })
+  const device = Object.assign(new EventTarget(), { name: 'SMC-PAD', id })
   const channels: Characteristic[] = []
   const gatt = {
     connected: false,
@@ -282,6 +282,86 @@ it('confirms 0.8.2 over the live settings subscription then hands off the same G
   expect(gatt.connect).toHaveBeenCalledOnce()
   expect(gatt.disconnect).not.toHaveBeenCalled()
   channel.close()
+})
+
+it('reproduces the old reconnect timeout and hands two controllers off without reopening settings notifications', async () => {
+  const old = gattHarness('old-left')
+  const oldSettings = new Device(await bluetoothLink(old.device))
+  const reopening = new Characteristic()
+  reopening.startNotifications.mockReturnValue(new Promise(() => {}))
+  old.gatt.getPrimaryService.mockResolvedValueOnce({
+    getCharacteristic: async () => reopening,
+  })
+  vi.useFakeTimers()
+  oldSettings.close() // The pre-25b5990 OTA path disconnected before its version check.
+  const regression = expect(factoryVersion(old.device, true, true))
+    .rejects.toThrow('enabling firmware version notifications')
+  await vi.advanceTimersByTimeAsync(5000)
+  await regression
+  expect(old.gatt.connect).toHaveBeenCalledTimes(2)
+  expect(reopening.startNotifications).toHaveBeenCalledOnce()
+  vi.useRealTimers()
+
+  const right = gattHarness('right')
+  const left = gattHarness('left')
+  const inputs = await Promise.all([right, left].map(async (pad, side) => {
+    const dev = new Device(await bluetoothLink(pad.device))
+    const settings = pad.channels[0]
+    const sim = new SimDevice(side as Side)
+    sim.onMessage = bytes => {
+      if (bytes[4] === (CMD.HELLO | REPLY)) bytes.set([0, 8, 5], 6)
+      settings.notify(bytes)
+    }
+    let message: number[] = []
+    settings.writeValueWithoutResponse.mockImplementation(async bytes => {
+      message.push(...bytes)
+      if (bytes.at(-1) === 0xf7) {
+        sim.send(Uint8Array.from(message))
+        message = []
+      }
+    })
+    await attach(dev, null)
+    const rx = Object.assign(new Characteristic(), { properties: { notify: true } })
+    const tx = Object.assign(new Characteristic(), { properties: { writeWithoutResponse: true } })
+    pad.gatt.getPrimaryService.mockImplementationOnce(async id => {
+      expect(id).toBe(0xae00)
+      return { getCharacteristic: async uuid => uuid === 0xae02 ? rx : tx }
+    })
+    return { ...pad, dev, rx, settings, sim }
+  }))
+  try {
+    for (const [side, pad] of inputs.entries()) {
+      await expect(versionBeforeOta(pad.device, '0.8.5', false, pad.dev)).resolves.toBe('0.8.5')
+      expect(await releaseBluetoothSettings(pad.device.id)).toBe(true)
+      const receive = vi.fn()
+      const rcsp = await connectRcsp(pad.device, receive, vi.fn(), undefined, false, undefined, true)
+      if (side === Side.RIGHT) expect(left.gatt.connected).toBe(true)
+      else right.device.dispatchEvent(new Event('gattserverdisconnected'))
+      pad.rx.notify(Uint8Array.of(side))
+      expect(receive).toHaveBeenCalledOnce()
+      expect(pad.settings.startNotifications).toHaveBeenCalledOnce()
+      expect(pad.gatt.connect).toHaveBeenCalledOnce()
+      expect(pad.gatt.disconnect).not.toHaveBeenCalled()
+      rcsp.close()
+      pad.rx.notify(Uint8Array.of(99))
+      expect(receive).toHaveBeenCalledOnce()
+      expect(pad.gatt.disconnect).toHaveBeenCalledOnce()
+      expect(app.units[side].dev).toBeNull()
+    }
+  } finally {
+    for (const pad of inputs) pad.sim.close()
+  }
+})
+
+it('stops before RCSP discovery if the verified session disconnects during the handoff', async () => {
+  const { device, gatt } = gattHarness()
+  const dev = new Device(await bluetoothLink(device))
+  await dev.releaseGatt()
+  gatt.disconnect()
+  await expect(connectRcsp(device, vi.fn(), vi.fn(), undefined, false, undefined, true))
+    .rejects.toThrow('Verified GATT connection was lost before OTA')
+  expect(gatt.connect).toHaveBeenCalledOnce()
+  expect(gatt.getPrimaryService).toHaveBeenCalledOnce()
 })
 
 it('restores the active Identify state and routes pad events after a settings reconnect', async () => {

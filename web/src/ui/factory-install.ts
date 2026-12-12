@@ -170,7 +170,7 @@ export async function rememberSettingsController(unit: Unit) {
   const selected = unit.dev?.link.bluetoothDevice
   if (!selected || !unit.hello || !/^0\.8\.\d+$/.test(unit.hello.fw)) return
   // A standalone version probe may have left a different GATT connection open.
-  if (device && !selectedInSettings && device.id !== selected.id &&
+  if (device?.gatt?.connected && !selectedInSettings && device.id !== selected.id &&
       !app.units.some(u => u.dev?.connected && u.dev.link.bluetoothDevice?.id === device?.id))
     device.gatt?.disconnect()
   device = selected
@@ -309,7 +309,7 @@ async function flash(selected: BluetoothDevice, image: Uint8Array, expected: str
     status = t('Checking controller and firmware compatibility')
     changed()
     log('Reading controller firmware version before OTA')
-    if (selectedInSettings && !settings) throw new Error(t('Controller firmware changed. Connect it again.'))
+    if (selectedInSettings && !settings) throw new DeviceDisconnected()
     const detected = await versionBeforeOta(selected, version, usbVersionReply, settings ?? undefined)
     if (detected !== version)
       throw new Error(t('Controller firmware changed. Connect it again.'))
@@ -398,11 +398,12 @@ export function factoryInstallSection() {
     !selected && !loader && !busy && !status ? h('p', { class: 'hint' }, 'Connect the controller over Bluetooth to manage its firmware.') : null,
     loader ? h('p', {}, 'Factory recovery mode') : selected ? h('p', {},
       `${selected.name ?? 'JAMboPAD'} · ${current ? t(current.side ? 'LEFT UNIT' : 'RIGHT UNIT') + ' · ' : ''}${version}`) : null,
-    current && units.length > 1 ? h('label', { class: 'field' }, 'Controller for firmware operations',
+    units.length > (current ? 1 : 0) ? h('label', { class: 'field' }, 'Controller for firmware operations',
       h('select', { disabled, onchange: e => {
-        const unit = units[(e.target as HTMLSelectElement).selectedIndex]
+        const unit = units[Number((e.target as HTMLSelectElement).value)]
         if (unit) void perform(() => rememberSettingsController(unit))
-      } }, ...units.map(unit => h('option', { selected: unit === current }, unit.side ? 'LEFT UNIT' : 'RIGHT UNIT')))) : null,
+      } }, !current ? h('option', { value: -1, selected: true, disabled: true }, 'Choose a controller') : null,
+        ...units.map((unit, index) => h('option', { value: index, selected: unit === current }, unit.side ? 'LEFT UNIT' : 'RIGHT UNIT')))) : null,
     (selected || loader) && !busy && !stockFile ? h('label', { class: 'field' },
       h('span', {}, 'Select the original SMC-PAD_005.fwsc file'),
       h('input', { type: 'file', accept: '.fwsc', disabled: busy, onchange: e => {

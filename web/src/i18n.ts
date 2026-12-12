@@ -115,6 +115,7 @@ const RU: Record<string, string> = {
     'Тип TRS A или B — это проводка внутри пэда, а не настройка: нужен переходник того же типа (или переключаемый).',
   DISCONNECT: 'ОТКЛЮЧИТЬ', 'UPDATE FIRMWARE': 'ОБНОВИТЬ ПРОШИВКУ', FIRMWARE: 'ПРОШИВКА',
   'RECONNECT BLUETOOTH': 'ПОДКЛЮЧИТЬ BLUETOOTH СНОВА',
+  'Choose a controller': 'Выберите контроллер',
   'Controller disconnected': 'Контроллер отключился',
   'Controller reported an invalid side': 'Контроллер передал неизвестную сторону',
   'The right side already has a controller': 'К правой стороне уже подключён контроллер',

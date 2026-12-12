@@ -11,11 +11,16 @@ export async function connectRcsp(
   log: OtaLog = () => {},
   inspectServices = false,
   signal?: AbortSignal,
+  requireExistingConnection = false,
 ) {
   if (!device.gatt) throw new Error('Bluetooth GATT is unavailable')
   const gatt = device.gatt
   signal?.throwIfAborted()
   const connected = gatt.connected
+  // The initial transfer must use the connection whose firmware was just verified.
+  // A loader transition still connects explicitly after identifying its candidate.
+  if (requireExistingConnection && !connected)
+    throw new Error('Verified GATT connection was lost before OTA. Reconnect the controller and start again.')
   log(connected ? 'GATT reusing controller connection for RCSP' : 'GATT connecting')
   const cancelConnect = () => gatt.disconnect()
   signal?.addEventListener('abort', cancelConnect, { once: true })
