@@ -1,11 +1,13 @@
 import { cachedStock005 } from '../stock-cache'
 import { withBleDeadline } from '../ble-deadline'
-import { BLE_SERVICE, bluetoothSupported, chooseBluetoothDevice, midiSupported } from '../device'
+import { bluetoothSupported, chooseSettingsDevice, midiSupported } from '../device'
 import { factoryVersion } from '../factory-device'
 import { assembleFactoryImage } from '../factory-image'
 import { t } from '../i18n'
 import { diagnoseRcsp, installFromFactoryLoader, isStockRecoveryLoader, isStockRecoveryName, restoreStockFromLoader, transferUfw, type SelectLoader } from '../rcsp-ota'
-import { app, changed, releaseBluetoothSettings } from '../state'
+import { app, changed, releaseBluetoothSettings, type Unit } from '../state'
+import type { UpgradeType } from '../vendor/jieli/jl_ota_2.2.0_ota.esm.js'
+import { firmwareProgress } from './firmware-progress'
 import { readStock005, STOCK005_BYTES } from '../stock-image'
 import { h } from './dom'
 
@@ -15,10 +17,11 @@ let version = ''
 let stock: Uint8Array | undefined
 let stockFile: Blob | undefined
 let cacheUnavailable = false
-let advancedOpen = false
 let legacyOpen = false
 let recoveryDevice: BluetoothDevice | undefined
+let selectedInSettings = false
 let target: { version: string; image: Uint8Array } | undefined
+let published: { version: string; sha256: string; md5: string } | undefined
 let busy = false
 let status = ''
 let percent: number | undefined
@@ -97,6 +100,7 @@ async function identifyRecovery(selected: BluetoothDevice) {
 
 async function showRecovery(selected: BluetoothDevice) {
   recoveryDevice = selected
+  selectedInSettings = false
   device = undefined
   version = ''
   status = t('Factory loader verified over Bluetooth')
@@ -113,7 +117,7 @@ async function recover(selected: BluetoothDevice, file: Blob, update?: { version
     changed()
     const progress = (value: number) => {
       status = t('Transferring firmware')
-      percent = Math.max(percent ?? 0, Math.min(99, Math.floor(value)))
+      percent = firmwareProgress(percent ?? 0, value, 'write')
       changed()
     }
     if (update) await installFromFactoryLoader(selected, update.image, progress, log)
@@ -155,17 +159,40 @@ async function perform(action: () => Promise<void>) {
   }
 }
 
+export function chooseFactoryController() {
+  return chooseSettingsDevice([0xae00, 0xae40, 0x180a, 0x180f, '03b80e5a-ede8-4b33-a751-6ce34ec4c700'])
+}
+
 async function connect(useUsb = false, recoveryOnly = false) {
-  const selected = await chooseBluetoothDevice({
-    filters: [{ name: 'SMC-PAD' }, { name: 'SMC Pad' }, { name: 'SMC PAD' }, { namePrefix: 'JAMboPAD' }],
-    optionalServices: [0xae00, 0xae40, BLE_SERVICE, 0x180a, 0x180f, '03b80e5a-ede8-4b33-a751-6ce34ec4c700'],
-  })
-  if (!selected) return
+  const selected = await chooseFactoryController()
+  if (selected) await detectFactoryController(selected, useUsb, recoveryOnly)
+}
+
+export async function rememberSettingsController(unit: Unit) {
+  const selected = unit.dev?.link.bluetoothDevice
+  if (!selected || !unit.hello || !/^0\.8\.\d+$/.test(unit.hello.fw)) return
+  // A standalone version probe may have left a different GATT connection open.
+  if (device && !selectedInSettings && device.id !== selected.id &&
+      !app.units.some(u => u.dev?.connected && u.dev.link.bluetoothDevice?.id === device?.id))
+    device.gatt?.disconnect()
+  device = selected
+  version = unit.hello.fw
+  selectedInSettings = true
+  usbVersionReply = false
+  recoveryDevice = undefined
+  status = ''
+  percent = undefined
+  await restoreCachedFile()
+  void readPublishedManifest().then(changed).catch(error => log(String(error)))
+}
+
+export async function detectFactoryController(selected: BluetoothDevice, useUsb = false, recoveryOnly = false) {
   releaseBluetoothSettings(selected.id)
   recoveryDevice = undefined
   if (device && device.id !== selected.id && !app.units.some(unit =>
     unit.dev?.connected && unit.dev.link.bluetoothDevice?.id === device?.id)) device.gatt?.disconnect()
   device = undefined
+  selectedInSettings = false
   version = ''
   status = t('Detecting controller firmware')
   beginTrace('Detecting controller firmware')
@@ -196,6 +223,7 @@ async function connect(useUsb = false, recoveryOnly = false) {
   usbVersionReply = useUsb
   device = selected
   await restoreCachedFile()
+  void readPublishedManifest().then(changed).catch(error => log(String(error)))
   status = ''
 }
 
@@ -236,11 +264,8 @@ async function load(file: File) {
   await persistStock(bytes)
 }
 
-async function prepareTarget() {
-  if (target) return target
-  if (!stock) throw new Error(t('Select the original SMC-PAD_005.fwsc file'))
-  status = t('Preparing and verifying the JAMboPAD image')
-  changed()
+async function readPublishedManifest() {
+  if (published) return published
   const manifest = await fetch('factory005/manifest.json', { cache: 'no-cache' })
   if (!manifest.ok || !manifest.headers.get('content-type')?.includes('json')) {
     throw new Error(t('This build has no JAMboPAD factory OTA image'))
@@ -250,6 +275,16 @@ async function prepareTarget() {
       typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256) ||
       typeof md5 !== 'string' || !/^[0-9a-f]{32}$/.test(md5))
     throw new Error(t('Invalid JAMboPAD build manifest'))
+  published = { version, sha256, md5 }
+  return published
+}
+
+async function prepareTarget() {
+  if (target) return target
+  if (!stock) throw new Error(t('Select the original SMC-PAD_005.fwsc file'))
+  status = t('Preparing and verifying the JAMboPAD image')
+  changed()
+  const { version, sha256, md5 } = await readPublishedManifest()
   const response = await fetch('factory005/app.bin', { cache: 'no-cache' })
   if (!response.ok) throw new Error(t('This build has no JAMboPAD factory OTA image'))
   const data = await response.arrayBuffer()
@@ -265,6 +300,8 @@ async function flash(selected: BluetoothDevice, image: Uint8Array, expected: str
   beginTrace(`Bluetooth OTA · current firmware ${version} · target ${expected}`)
   // Recheck the live device. Page state may be stale after a power cycle.
   try {
+    status = t('Checking controller and firmware compatibility')
+    changed()
     log('Reading controller firmware version before OTA')
     if (await factoryVersion(selected, version !== 'SMC-PAD_005', true, usbVersionReply) !== version)
       throw new Error(t('Controller firmware changed. Connect it again.'))
@@ -272,16 +309,18 @@ async function flash(selected: BluetoothDevice, image: Uint8Array, expected: str
     status = t('Transferring firmware')
     percent = 0
     changed()
-    let waitingForLoader = false
-    await transferUfw(selected, image, (value, reconnecting) => {
-      status = t(reconnecting
-        ? selectLoader ? 'Choose the factory loader to continue' : 'Reconnecting to factory loader'
-        : 'Transferring firmware')
-      if (!reconnecting) {
-        if (waitingForLoader) percent = 0
-        percent = Math.max(percent ?? 0, Math.min(99, Math.floor(value)))
+    let writing = false
+    await transferUfw(selected, image, (value, reconnecting, type?: UpgradeType) => {
+      if (reconnecting) {
+        writing = true
+        percent = firmwareProgress(percent ?? 0, 100, 'prepare')
+        status = t('Choose the factory loader to continue')
+      } else {
+        // The SDK reports a separate percentage for each part.
+        const preparing = !writing && type === 0 // UPGRADE_TYPE_CHECK_FILE
+        percent = firmwareProgress(percent ?? 0, value, preparing ? 'prepare' : 'write')
+        status = t(preparing ? 'Preparing controller for update' : 'Transferring firmware')
       }
-      waitingForLoader = !!reconnecting
       changed()
     }, log, (next, cancel) => {
       selectLoader = next
@@ -302,6 +341,7 @@ async function flash(selected: BluetoothDevice, image: Uint8Array, expected: str
 async function verifyRestart(selected: BluetoothDevice, expected: string) {
   log('Reading firmware version after restart')
   status = t('Verifying firmware after restart')
+  percent = 99
   changed()
   const deadline = Date.now() + 18000
   let detail = ''
@@ -312,6 +352,7 @@ async function verifyRestart(selected: BluetoothDevice, expected: string) {
         Math.max(1, Math.min(5000, deadline - Date.now()))) === expected) {
         log(`Controller confirmed ${expected} after restart`)
         version = expected
+        selectedInSettings = false
         usbVersionReply = false
         status = t('Controller confirmed the installed firmware')
         percent = 100
@@ -326,22 +367,28 @@ async function verifyRestart(selected: BluetoothDevice, expected: string) {
   throw new Error(`${t('Firmware version after restart could not be verified')}${detail ? ` · ${detail}` : ''}`)
 }
 
-export function factoryInstallSection(legacy: HTMLElement, legacyActive: boolean) {
-  const selected = device
+function firmwareUnits() {
+  return app.units.filter(unit => unit.dev?.connected && unit.dev.link.bluetoothDevice && /^0\.8\.\d+$/.test(unit.hello?.fw ?? ''))
+}
+
+export function factoryInstallSection() {
+  const units = firmwareUnits()
+  const current = units.find(unit => unit.dev?.link.bluetoothDevice?.id === device?.id)
+  const selected = !selectedInSettings || current || busy ? device : undefined
   const loader = recoveryDevice
   const installLabel = loader || version === 'SMC-PAD_005' ? 'Install JAMboPAD' : 'Update JAMboPAD'
-  const disabled = busy || app.connectingBluetooth
-  logView = trace.length ? h('pre', { class: 'log', tabindex: 0, 'aria-label': t('Bluetooth OTA log') }, traceText()) : undefined
+  const canInstall = loader || selected && (installLabel === 'Install JAMboPAD' ||
+    !published || version === 'JAMboPAD_000' || Number(version.split('.')[2]) < Number(published.version.split('.')[2]))
+  const disabled = busy || app.connectingBluetooth || !!app.busy
   return h('div', { class: 'stock-install' },
-    h('h3', {}, 'FACTORY 005 FIRMWARE'),
-    h('p', { class: 'hint' }, 'Turn on Bluetooth on one charged SMC-PAD and unplug USB.'),
-    h('div', { class: 'row' },
-      h('button', { disabled: disabled || !bluetoothSupported(), onclick: () => void perform(() => connect()) }, 'CONNECT CONTROLLER'),
-      h('button', { disabled: disabled || !bluetoothSupported(), onclick: () => void perform(() => connect(false, true)) },
-        'FIND FACTORY 005 LOADER OVER BLUETOOTH'),
-      loader ? h('span', {}, 'Factory recovery mode') :
-        version ? h('span', {}, version === 'JAMboPAD_000' ? 'JAMboPAD (safe mode)' : version) : null,
-    ),
+    !selected && !loader && !busy && !status ? h('p', { class: 'hint' }, 'Connect the controller over Bluetooth to manage its firmware.') : null,
+    loader ? h('p', {}, 'Factory recovery mode') : selected ? h('p', {},
+      `${selected.name ?? 'JAMboPAD'} · ${current ? t(current.side ? 'LEFT UNIT' : 'RIGHT UNIT') + ' · ' : ''}${version}`) : null,
+    current && units.length > 1 ? h('label', { class: 'field' }, 'Controller for firmware operations',
+      h('select', { disabled, onchange: e => {
+        const unit = units[(e.target as HTMLSelectElement).selectedIndex]
+        if (unit) void perform(() => rememberSettingsController(unit))
+      } }, ...units.map(unit => h('option', { selected: unit === current }, unit.side ? 'LEFT UNIT' : 'RIGHT UNIT')))) : null,
     (selected || loader) && !busy && !stockFile ? h('label', { class: 'field' },
       h('span', {}, 'Select the original SMC-PAD_005.fwsc file'),
       h('input', { type: 'file', accept: '.fwsc', disabled: busy, onchange: e => {
@@ -352,7 +399,7 @@ export function factoryInstallSection(legacy: HTMLElement, legacyActive: boolean
     stockFile && (selected || loader) ? h('p', { class: 'hint' }, cacheUnavailable ?
       'Recovery file verified for this session. The browser could not save it.' : 'Factory recovery image verified') : null,
     h('div', { class: 'row' },
-      selected || loader ? h('button', { class: loader ? '' : 'primary', disabled: disabled || !stock, onclick: () => void perform(async () => {
+      canInstall ? h('button', { class: loader ? '' : 'primary', disabled: disabled || !stock, onclick: () => void perform(async () => {
         const next = await prepareTarget()
         status = ''
         if (confirm(`${t(installLabel)} ${next.version}?`)) {
@@ -369,30 +416,35 @@ export function factoryInstallSection(legacy: HTMLElement, legacyActive: boolean
     selectLoader ? h('div', { class: 'row' },
       h('button', { class: 'primary', disabled: selectingLoader, onclick: () => void chooseLoader() },
         loaderSearchAttempted ? 'SEARCH FOR FACTORY LOADER AGAIN' : 'CONTINUE INSTALLATION'),
-      h('button', { disabled: selectingLoader, onclick: () => void chooseLoader(true) },
-        'CHOOSE LOADER FROM ALL BLUETOOTH DEVICES'),
+      loaderSearchAttempted ? h('button', { disabled: selectingLoader, onclick: () => void chooseLoader(true) },
+        'CHOOSE LOADER FROM ALL BLUETOOTH DEVICES') : null,
       h('button', { disabled: selectingLoader, onclick: () => cancelLoader?.() },
         'STOP WAITING FOR FACTORY LOADER')) : null,
     percent === undefined ? null : h('progress', { max: 100, value: percent }),
     status ? h('p', { role: 'status' }, percent === undefined ? status : `${status} · ${percent}%`) : null,
-    h('details', { open: advancedOpen || legacyActive, ontoggle: e => {
-      const details = e.currentTarget as HTMLDetailsElement
-      if (details.isConnected) advancedOpen = details.open
-    } },
-      h('summary', {}, 'Advanced'),
-      h('div', { class: 'row' },
-        h('button', { disabled: disabled || !bluetoothSupported() || !midiSupported(), onclick: () =>
-          void perform(() => connect(true)) }, 'CONNECT JAMboPAD 0.8.0 WITH USB VERSION CHECK'),
-        selected ? h('button', { disabled, onclick: () => void perform(() => diagnose(selected)) },
-          'CHECK BLUETOOTH OTA (READ ONLY)') : null,
-        logView ? h('button', { onclick: () => void copyTrace() }, 'COPY BLUETOOTH OTA LOG') : null,
-      ),
-      logView,
-      !loader && !selectLoader && !busy ? h('details', { open: legacyOpen || legacyActive, ontoggle: e => {
-        const details = e.currentTarget as HTMLDetailsElement
-        if (details.isConnected) legacyOpen = details.open
-      } },
-        h('summary', {}, 'open-smc-pad USB bootloader'), legacy) : null,
+  )
+}
+
+export function factoryEngineeringSection(legacy: HTMLElement, legacyActive: boolean) {
+  const selected = device
+  const disabled = busy || app.connectingBluetooth || !!app.busy
+  logView = trace.length ? h('pre', { class: 'log', tabindex: 0, 'aria-label': t('Bluetooth OTA log') }, traceText()) : undefined
+  return h('div', { class: 'stock-install' },
+    h('h3', {}, 'FACTORY 005 FIRMWARE'),
+    h('div', { class: 'row' },
+      h('button', { disabled: disabled || !bluetoothSupported(), onclick: () => void perform(() => connect()) }, 'CONNECT CONTROLLER'),
+      h('button', { disabled: disabled || !bluetoothSupported(), onclick: () => void perform(() => connect(false, true)) },
+        'FIND FACTORY 005 LOADER OVER BLUETOOTH'),
+      h('button', { disabled: disabled || !bluetoothSupported() || !midiSupported(), onclick: () =>
+        void perform(() => connect(true)) }, 'CONNECT JAMboPAD 0.8.0 WITH USB VERSION CHECK'),
+      selected ? h('button', { disabled, onclick: () => void perform(() => diagnose(selected)) },
+        'CHECK BLUETOOTH OTA (READ ONLY)') : null,
+      logView ? h('button', { onclick: () => void copyTrace() }, 'COPY BLUETOOTH OTA LOG') : null,
     ),
+    logView,
+    !recoveryDevice && !selectLoader && !busy ? h('details', { open: legacyOpen || legacyActive, ontoggle: e => {
+      const details = e.currentTarget as HTMLDetailsElement
+      if (details.isConnected) legacyOpen = details.open
+    } }, h('summary', {}, 'open-smc-pad USB bootloader'), legacy) : null,
   )
 }

@@ -4,12 +4,12 @@ import { withBleDeadline } from './ble-deadline'
 import { loaderAdvertisement, sameController, type LoaderIdentity } from './rcsp-loader'
 import { readStock005 } from './stock-image'
 import { isDiagnosticPacket, rcspTrace, type OtaLog } from './rcsp-trace'
-import { BluetoothDevice as Peer, OTAWrapper, OtaConfig, OtaError, OtaLog as sdkLog, type OTAUpgradeCallback } from './vendor/jieli/jl_ota_2.2.0_ota.esm.js'
+import { BluetoothDevice as Peer, OTAWrapper, OtaConfig, OtaError, OtaLog as sdkLog, type OTAUpgradeCallback, type UpgradeType } from './vendor/jieli/jl_ota_2.2.0_ota.esm.js'
 
 // The caller verifies the target, image, and recovery path before starting.
 // The updater requests UFW file ranges. Sending the two sections unsolicited
 // would bypass the controller's bootloader selection and flow control.
-type Progress = (percent: number, reconnecting?: boolean) => void
+type Progress = (percent: number, reconnecting?: boolean, type?: UpgradeType) => void
 
 export type SelectLoader = (unfiltered?: boolean) => Promise<boolean>
 type ChooseLoader = (select: SelectLoader | null, cancel?: () => void) => void
@@ -252,7 +252,7 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
           const update = `${type} · ${Math.floor(percent)}%`
           if (update !== lastProgress) log(`SDK progress · ${update}`)
           lastProgress = update
-          progress(percent)
+          progress(percent, false, type)
         },
         onStopOTA: () => { log('SDK reported OTA completion'); resolve() },
         onCancelOTA: () => reject(new Error('OTA cancelled')),

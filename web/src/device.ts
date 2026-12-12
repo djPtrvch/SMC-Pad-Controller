@@ -331,10 +331,10 @@ export async function chooseBluetoothDevice(options: RequestDeviceOptions) {
   }
 }
 
-export function chooseSettingsDevice() {
+export function chooseSettingsDevice(extraServices: BluetoothServiceUUID[] = []) {
   return chooseBluetoothDevice({
-    filters: [{ namePrefix: 'JAMboPAD' }, { name: 'SMC-PAD' }],
-    optionalServices: [BLE_SERVICE],
+    filters: [{ namePrefix: 'JAMboPAD' }, { name: 'SMC-PAD' }, { name: 'SMC Pad' }, { name: 'SMC PAD' }],
+    optionalServices: [BLE_SERVICE, ...extraServices],
   });
 }
 

@@ -20,6 +20,18 @@ export function setLang(l: Lang) {
 }
 
 const RU: Record<string, string> = {
+  'CONNECT USB': 'ПОДКЛЮЧИТЬ ПО USB',
+  'CONNECT BLUETOOTH': 'ПОДКЛЮЧИТЬ ПО BLUETOOTH',
+  'Not connected': 'Не подключён',
+  'Firmware version': 'Версия прошивки',
+  'Engineering': 'Инженерный раздел',
+  'MIDI ports': 'MIDI-порты',
+  'Connect the controller over Bluetooth to manage its firmware.': 'Подключите контроллер по Bluetooth, чтобы установить, обновить или восстановить прошивку.',
+  'Controller for firmware operations': 'Контроллер для прошивки',
+  'The pad did not answer over USB. Connect it over Bluetooth to check its firmware.': 'Контроллер не ответил по USB. Подключите его по Bluetooth, чтобы проверить прошивку.',
+  'No JAMboPAD found over USB. Connect the controller over Bluetooth to check its firmware.': 'По USB не найден JAMboPAD. Подключите контроллер по Bluetooth, чтобы проверить прошивку.',
+  'Checking controller and firmware compatibility': 'Проверка контроллера и совместимости прошивки',
+  'Preparing controller for update': 'Подготовка контроллера к обновлению',
   'Hold the physical Bluetooth button to switch Bluetooth on or off.': 'Удерживайте физическую кнопку Bluetooth, чтобы включить или выключить Bluetooth.',
   'JAMboPAD did not answer over Bluetooth. For factory firmware 0.8.0, use FIND PADS over USB-C or update to 0.8.1.': 'JAMboPAD не ответил по Bluetooth. Для заводского загрузчика с JAMboPAD 0.8.0 используйте «НАЙТИ ПЭДЫ» через USB-C или обновитесь до 0.8.1.',
   'CONNECT JAMboPAD 0.8.0 WITH USB VERSION CHECK': 'ПОДКЛЮЧИТЬ JAMboPAD 0.8.0 С ПРОВЕРКОЙ ЧЕРЕЗ USB',

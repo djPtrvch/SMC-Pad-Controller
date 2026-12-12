@@ -1,17 +1,22 @@
 import { t } from '../i18n';
 // DEVICE: connect the pads (Web MIDI) or virtual ones, each unit's side and MIDI OUT, firmware.
-import { Device, DeviceError, type PortPair, bluetoothLink, bluetoothSupported, chooseSettingsDevice, midiLink, midiPorts, midiSupported, usbSupported } from '../device';
+import { Device, DeviceError, type PortPair, bluetoothLink, bluetoothSupported, midiLink, midiPorts, midiSupported, usbSupported } from '../device';
 import { DfuDevice } from '../dfu';
 import { PROFILES, Side, THRU_MODES } from '../protocol';
 import { SimDevice } from '../sim';
 import { Unit, app, attach, changed, detach, run, sideConflict, sideOccupied, swapSides } from '../state';
 import { field, h, pickFile, segmented, toggle } from './dom';
 import { installSection } from './install';
-import { factoryInstallSection, factoryBluetoothBusy } from './factory-install';
+import {
+  chooseFactoryController, detectFactoryController, factoryBluetoothBusy, factoryEngineeringSection,
+  factoryInstallSection, rememberSettingsController,
+} from './factory-install';
 
 const ui = {
   ports: [] as PortPair[],
   scanned: false,
+  usbStatus: '',
+  engineeringOpen: false,
   dfuStep: 0 as 0 | 1 | 2,        // 1: the pad restarts into the bootloader, 2: writing
   progress: 0,
   fwInfo: '',
@@ -33,18 +38,51 @@ async function connect(inputId: string) {
   } catch (e) {
     dev.close();
     if (!(e instanceof DeviceError) || e.message !== 'no answer from the device') throw e;
-    throw new Error(`${pair.name} does not answer: it probably runs the stock firmware. Install the JAMboPAD firmware first (FIRST INSTALL below).`);
+    throw new Error(t('The pad did not answer over USB. Connect it over Bluetooth to check its firmware.'));
   }
+}
+
+async function connectUsb() {
+  ui.usbStatus = '';
+  await scan();
+  const pads = ui.ports.filter(port => /^(?:SMC[ -]PAD|JAMboPAD)(?:$|[^a-z0-9])/i.test(port.name));
+  if (!pads.length) {
+    ui.usbStatus = t('No JAMboPAD found over USB. Connect the controller over Bluetooth to check its firmware.');
+    return;
+  }
+  const errors: unknown[] = [];
+  for (const port of pads) {
+    if (app.units.some(unit => unit.dev?.connected && unit.dev.link.midiInputId === port.input.id)) continue;
+    try { await connect(port.input.id); } catch (error) { errors.push(error); }
+  }
+  if (errors.length) throw errors[0];
 }
 
 function connectBluetooth(previous?: BluetoothDevice) {
   if (factoryBluetoothBusy() || app.busy || app.connectingBluetooth) return;
+  ui.usbStatus = '';
   app.connectingBluetooth = true;
   void run('bluetooth', async () => {
     try {
-      const selected = previous ?? await chooseSettingsDevice();
-      if (!selected || app.units.some(u => u.dev?.connected && u.dev.link.bluetoothDevice?.id === selected.id)) return;
-      const dev = new Device(await bluetoothLink(selected));
+      const selected = previous ?? await chooseFactoryController();
+      if (!selected) return;
+      const existing = app.units.find(u => u.dev?.connected && u.dev.link.bluetoothDevice?.id === selected.id);
+      if (existing) {
+        await rememberSettingsController(existing);
+        return;
+      }
+      let link;
+      try {
+        link = await bluetoothLink(selected);
+      } catch (error) {
+        // Stock and the factory loader expose their own services instead of JAMboPAD settings.
+        if (!previous && error instanceof DOMException && error.name === 'NotFoundError') {
+          await detectFactoryController(selected);
+          return;
+        }
+        throw error;
+      }
+      const dev = new Device(link);
       try {
         await attach(dev, null);
       } catch (error) {
@@ -54,6 +92,8 @@ function connectBluetooth(previous?: BluetoothDevice) {
         }
         throw error;
       }
+      const unit = app.units.find(u => u.dev === dev);
+      if (unit) await rememberSettingsController(unit);
     } finally {
       app.connectingBluetooth = false;
     }
@@ -99,17 +139,20 @@ function support(): HTMLElement | null {
 
 function unitCard(u: Unit): HTMLElement {
   const name = u.side === Side.LEFT ? 'LEFT UNIT' : 'RIGHT UNIT';
-  if (!u.dev?.connected || !u.hello) {
-    const previous = u.reconnectBluetooth;
-    return h('section', { class: 'card' }, h('h2', {}, name),
-      h('p', { class: 'hint' }, 'Not connected. Its profiles can still be edited and exported (PROFILES).'),
+  const online = u.dev?.connected && u.hello;
+  const previous = u.reconnectBluetooth;
+  return h('section', { class: 'card' }, h('h2', {}, name),
+    h('p', {}, online ? `${u.dev!.link.name} · ${t('Firmware version')} ${online.fw}` : 'Not connected'),
+    online ? h('button', { onclick: () => detach(u) }, 'DISCONNECT') :
       previous ? h('button', { disabled: factoryBluetoothBusy() || !!app.busy || app.connectingBluetooth,
         onclick: () => connectBluetooth(previous) }, 'RECONNECT BLUETOOTH') : null);
-  }
+}
+
+function unitSettings(u: Unit): HTMLElement | null {
+  if (!u.dev?.connected || !u.hello) return null;
   const hello = u.hello;
-  return h('section', { class: 'card' },
-    h('h2', {}, name),
-    h('p', {}, `${u.dev.link.name} · firmware ${hello.fw} · profile ${hello.active + 1} active`),
+  return h('div', {},
+    h('h3', {}, u.side === Side.LEFT ? 'LEFT UNIT' : 'RIGHT UNIT'),
     field('SIDE', segmented(['RIGHT', 'LEFT'], hello.side, (v) => run('side', async () => {
       if (v === hello.side) return;
       if (sideOccupied(v as Side)) throw new Error(sideConflict(v as Side));
@@ -150,7 +193,6 @@ function unitCard(u: Unit): HTMLElement {
     }), 'the pads, buttons and knobs also go to MIDI OUT'),
     h('p', { class: 'hint' }, 'TRS type A or B is the wiring inside the pad, not a setting: use the matching adapter (or a switchable one).'),
     h('div', { class: 'row' },
-      h('button', { onclick: () => detach(u) }, 'DISCONNECT'),
       h('button', {
         disabled: !usbSupported() || !!u.sim || hello.fw.startsWith('0.8.'),
         onclick: () => run('update', async () => toBootloader(u, await bundledFirmware())),
@@ -162,16 +204,25 @@ function unitCard(u: Unit): HTMLElement {
 export function devicePage(): HTMLElement {
   const used = new Set(app.units.map((u) => u.dev?.link.midiInputId));
   const free = ui.ports.filter((p) => !used.has(p.input.id) && p.input.state !== 'disconnected' && p.output.state !== 'disconnected');
+  const connectionDisabled = factoryBluetoothBusy() || !!app.busy || app.connectingBluetooth;
   const connection = h('section', { class: 'card' },
     h('h2', {}, 'CONNECT'),
     h('div', { class: 'row' },
-      h('button', { disabled: !midiSupported() || !!app.busy, onclick: () => { if (!app.busy) void run('scan', scan); } }, 'FIND PADS'),
+      h('button', { disabled: !midiSupported() || connectionDisabled,
+        onclick: () => { if (!app.busy && !factoryBluetoothBusy()) void run('scan', connectUsb); } }, 'CONNECT USB'),
+      h('button', { disabled: !bluetoothSupported() || connectionDisabled,
+        onclick: () => connectBluetooth() }, 'CONNECT BLUETOOTH'),
+    ),
+    ui.usbStatus ? h('p', { role: 'status' }, ui.usbStatus) : null,
+  );
+
+  const manual = h('div', {},
+    h('h3', {}, 'MIDI ports'),
+    h('div', { class: 'row' },
+      h('button', { disabled: !midiSupported() || connectionDisabled,
+        onclick: () => { if (!app.busy) void run('scan', scan); } }, 'FIND PADS'),
       h('button', {
-        disabled: !bluetoothSupported() || factoryBluetoothBusy() || !!app.busy || app.connectingBluetooth,
-        onclick: () => connectBluetooth(),
-      }, 'BLUETOOTH'),
-      h('button', {
-        disabled: !!app.busy,
+        disabled: connectionDisabled,
         onclick: () => run('virtual', async () => {
           for (const side of [Side.LEFT, Side.RIGHT]) {
             if (app.units[side].dev) continue;
@@ -181,10 +232,9 @@ export function devicePage(): HTMLElement {
         }),
       }, 'VIRTUAL PADS'),
     ),
-    h('p', { class: 'hint' }, 'FIND PADS: USB cable (both pads at once: a USB-C hub with power). BLUETOOTH: settings without a cable.'),
     ui.scanned && !free.length ? h('p', { class: 'hint' }, 'No other MIDI devices. Plug a pad in and tap FIND PADS again.') : null,
-    ...free.map((p) => h('button', { class: 'port', disabled: !!app.busy,
-      onclick: () => { if (!app.busy) void run('connect', () => connect(p.input.id)); } }, p.name)),
+    ...free.map((port) => h('button', { class: 'port', disabled: connectionDisabled,
+      onclick: () => { if (!app.busy) void run('connect', () => connect(port.input.id)); } }, port.name)),
   );
 
   const legacy = h('div', {},
@@ -211,7 +261,16 @@ export function devicePage(): HTMLElement {
           ui.fwInfo ? h('p', {}, ui.fwInfo) : null),
     installSection(() => run('update', async () => toBootloader(null, await bundledFirmware()))),
   );
-  const fw = h('section', { class: 'card' }, h('h2', {}, 'FIRMWARE'), factoryInstallSection(legacy, ui.dfuStep !== 0));
+  const fw = h('section', { class: 'card' }, h('h2', {}, 'FIRMWARE'), factoryInstallSection());
+  const engineering = h('details', { class: 'card', open: ui.engineeringOpen || ui.dfuStep !== 0,
+    ontoggle: e => {
+      const details = e.currentTarget as HTMLDetailsElement;
+      if (details.isConnected) ui.engineeringOpen = details.open;
+    } },
+    h('summary', {}, 'Engineering'),
+    support(), manual, unitSettings(app.units[Side.LEFT]), unitSettings(app.units[Side.RIGHT]),
+    factoryEngineeringSection(legacy, ui.dfuStep !== 0),
+  );
 
-  return h('div', { class: 'page' }, support(), connection, unitCard(app.units[Side.LEFT]), unitCard(app.units[Side.RIGHT]), fw);
+  return h('div', { class: 'page' }, connection, unitCard(app.units[Side.LEFT]), unitCard(app.units[Side.RIGHT]), fw, engineering);
 }
