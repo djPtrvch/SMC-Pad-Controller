@@ -1,4 +1,5 @@
-// Talking to a JamboPad: over Web MIDI (Chrome on Android or a computer) or to the virtual device.
+// Talking to a JAMboPAD over MIDI, Web Bluetooth, or the virtual device.
+import { withBleDeadline } from './ble-deadline';
 import {
   CMD, EV, FORMAT_VERSION, Hello, PROFILE_BYTES, Profile, REPLY, Side, deserializeProfile, pack7, packedSize, parseSysex, serializeProfile, sysex, unpack7,
 } from './protocol';
@@ -187,35 +188,65 @@ export const BLE_CHAR = '4a50c0f1-0b1e-4d1a-9a7d-7d4a50000002';
 export const bluetoothSupported = () => typeof navigator !== 'undefined' && 'bluetooth' in navigator;
 
 export async function bluetoothLink(): Promise<Link> {
-  const dev = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'JAMboPAD' }], optionalServices: [BLE_SERVICE] });
-  const server = await dev.gatt!.connect();
-  const ch = await (await server.getPrimaryService(BLE_SERVICE)).getCharacteristic(BLE_CHAR);
-  let buf: number[] = [];
-  const link: Link = {
-    name: dev.name ?? 'JAMboPAD (Bluetooth)',
-    onMessage: null,
-    send: (b) => {
-      // one write at a time, in order
-      for (let i = 0; i < b.length; i += 20) {
-        const piece = b.slice(i, i + 20);
-        queue = queue.then(() => ch.writeValueWithoutResponse(piece)).catch(() => undefined);
-      }
-    },
-    close: () => { try { dev.gatt?.disconnect(); } catch { /* gone */ } },
-  };
-  let queue: Promise<unknown> = Promise.resolve();
-  ch.addEventListener('characteristicvaluechanged', () => {
-    const v = ch.value!;
-    for (let i = 0; i < v.byteLength; i++) {
-      const x = v.getUint8(i);
-      if (x === 0xf0) buf = [];
-      buf.push(x);
-      if (x === 0xf7) {
-        if (buf[0] === 0xf0) link.onMessage?.(Uint8Array.from(buf));
-        buf = [];
-      }
-    }
+  const dev = await navigator.bluetooth.requestDevice({
+    filters: [{ namePrefix: 'JAMboPAD' }, { name: 'SMC-PAD' }],
+    optionalServices: [BLE_SERVICE],
   });
-  await ch.startNotifications();
-  return link;
+  const gatt = dev.gatt;
+  if (!gatt) throw new DeviceError('Bluetooth GATT is unavailable');
+  let stage = 'connecting to JAMboPAD';
+  let notification: BluetoothRemoteGATTCharacteristic | undefined;
+  let onNotify: (() => void) | undefined;
+  function close() {
+    if (onNotify) notification?.removeEventListener('characteristicvaluechanged', onNotify);
+    gatt?.disconnect();
+  }
+  try {
+    return await withBleDeadline(5000, () => stage, async signal => {
+      const server = gatt.connected ? gatt : await gatt.connect();
+      if (signal.aborted) gatt.disconnect();
+      signal.throwIfAborted();
+      stage = 'discovering JAMboPAD settings service';
+      const service = await server.getPrimaryService(BLE_SERVICE);
+      signal.throwIfAborted();
+      const ch = await service.getCharacteristic(BLE_CHAR);
+      signal.throwIfAborted();
+      notification = ch;
+      let buf: number[] = [];
+      const link: Link = {
+        name: dev.name ?? 'JAMboPAD (Bluetooth)',
+        onMessage: null,
+        send: (b) => {
+          // one write at a time, in order
+          for (let i = 0; i < b.length; i += 20) {
+            const piece = b.slice(i, i + 20);
+            queue = queue.then(() => ch.writeValueWithoutResponse(piece)).catch(() => undefined);
+          }
+        },
+        close,
+      };
+      let queue: Promise<unknown> = Promise.resolve();
+      onNotify = () => {
+        const v = ch.value!;
+        for (let i = 0; i < v.byteLength; i++) {
+          const x = v.getUint8(i);
+          if (x === 0xf0) buf = [];
+          buf.push(x);
+          if (x === 0xf7) {
+            if (buf[0] === 0xf0) link.onMessage?.(Uint8Array.from(buf));
+            buf = [];
+          }
+        }
+      };
+      ch.addEventListener('characteristicvaluechanged', onNotify);
+      stage = 'enabling JAMboPAD settings notifications';
+      await ch.startNotifications();
+      signal.throwIfAborted();
+      return link;
+
+    });
+  } catch (error) {
+    close();
+    throw error;
+  }
 }

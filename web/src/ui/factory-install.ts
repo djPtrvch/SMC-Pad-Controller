@@ -1,4 +1,4 @@
-import { BLE_SERVICE, bluetoothSupported } from '../device'
+import { BLE_SERVICE, bluetoothSupported, midiSupported } from '../device'
 import { factoryVersion } from '../factory-device'
 import { assembleFactoryImage } from '../factory-image'
 import { t } from '../i18n'
@@ -8,6 +8,7 @@ import { readStock005 } from '../stock-image'
 import { h } from './dom'
 
 let device: BluetoothDevice | undefined
+let usbVersionReply = false
 let version = ''
 let stock: Uint8Array | undefined
 let stockFile: File | undefined
@@ -144,7 +145,7 @@ async function perform(action: () => Promise<void>) {
   }
 }
 
-async function connect() {
+async function connect(useUsb = false) {
   const selected = await navigator.bluetooth.requestDevice({
     filters: [{ name: 'SMC-PAD' }, { namePrefix: 'JAMboPAD' }],
     optionalServices: [0xae00, 0xae40, BLE_SERVICE],
@@ -154,12 +155,13 @@ async function connect() {
   device = undefined
   version = ''
   // Keep the Chrome GATT session alive from the version query through AE02 setup.
-  const detected = await factoryVersion(selected, selected.name?.startsWith('JAMboPAD') ?? false, true)
+  const detected = await factoryVersion(selected, useUsb ? true : undefined, true, useUsb)
   if (detected !== 'SMC-PAD_005' && detected !== 'JAMboPAD_000' && !/^0\.8\.\d+$/.test(detected)) {
     selected.gatt?.disconnect()
     throw new Error(t('Unsupported firmware for factory OTA'))
   }
   version = detected
+  usbVersionReply = useUsb
   device = selected
 }
 
@@ -194,7 +196,7 @@ async function flash(selected: BluetoothDevice, image: Uint8Array, expected: str
   // Recheck the live device. Page state may be stale after a power cycle.
   try {
     log('Reading controller firmware version before OTA')
-    if (await factoryVersion(selected, version !== 'SMC-PAD_005', true) !== version)
+    if (await factoryVersion(selected, version !== 'SMC-PAD_005', true, usbVersionReply) !== version)
       throw new Error(t('Controller firmware changed. Connect it again.'))
     log(`Controller confirmed ${version}`)
     status = t('Transferring firmware')
@@ -228,21 +230,27 @@ async function verifyRestart(selected: BluetoothDevice, expected: string) {
   log('Reading firmware version after restart')
   status = t('Verifying firmware after restart')
   changed()
-  for (let attempt = 0; attempt < 8; attempt++) {
+  const deadline = Date.now() + 18000
+  let detail = ''
+  while (Date.now() + 750 < deadline) {
     await new Promise(resolve => setTimeout(resolve, 750))
     try {
-      if (await factoryVersion(selected, expected !== 'SMC-PAD_005') === expected) {
+      if (await factoryVersion(selected, expected !== 'SMC-PAD_005', false, false,
+        Math.max(1, Math.min(5000, deadline - Date.now()))) === expected) {
         log(`Controller confirmed ${expected} after restart`)
         version = expected
+        usbVersionReply = false
         status = t('Controller confirmed the installed firmware')
         percent = 100
         return
       }
-    } catch {
+    } catch (error) {
       // The controller can be offline while rebooting.
+      detail = error instanceof Error ? error.message : String(error)
+      log(`Version check: ${detail}`)
     }
   }
-  throw new Error(t('Firmware version after restart could not be verified'))
+  throw new Error(`${t('Firmware version after restart could not be verified')}${detail ? ` · ${detail}` : ''}`)
 }
 
 export function factoryInstallSection() {
@@ -262,7 +270,9 @@ export function factoryInstallSection() {
     } }),
     stock ? h('p', {}, 'Factory recovery image verified') : null,
     h('div', { class: 'row' },
-      h('button', { disabled: busy || !bluetoothSupported(), onclick: () => void perform(connect) }, 'CONNECT CONTROLLER'),
+      h('button', { disabled: busy || !bluetoothSupported(), onclick: () => void perform(() => connect()) }, 'CONNECT CONTROLLER'),
+      h('button', { disabled: busy || !bluetoothSupported() || !midiSupported(), onclick: () =>
+        void perform(() => connect(true)) }, 'CONNECT JAMboPAD 0.8.0 WITH USB VERSION CHECK'),
       device ? h('button', { disabled: busy, onclick: () => {
         const selected = device
         if (selected) void perform(() => diagnose(selected))

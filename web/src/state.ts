@@ -84,6 +84,8 @@ const ctlBase = (kind: 'pad' | 'button' | 'knob', u: Unit) => (kind === 'pad' ? 
 // a connected device goes to the slot of its side; if that one is taken, to the other
 export async function attach(dev: Device, sim: SimDevice | null) {
   const hello = await dev.hello();
+  const profiles: Profile[] = [];
+  for (let i = 0; i < PROFILES; i++) profiles.push(await dev.getProfile(i));
   let side = hello.side;
   if (app.units[side].dev && !app.units[1 - side].dev) {
     side = (1 - side) as Side;
@@ -94,7 +96,7 @@ export async function attach(dev: Device, sim: SimDevice | null) {
   u.dev = dev;
   u.sim = sim;
   u.hello = hello;
-  for (let i = 0; i < PROFILES; i++) u.profiles[i] = await dev.getProfile(i);
+  u.profiles = profiles;
   u.editing = hello.active;
   u.layer = hello.layer;
   u.unsaved = false;

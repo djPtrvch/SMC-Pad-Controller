@@ -143,6 +143,9 @@ export function devicePage(): HTMLElement {
             await attach(dev, null);
           } catch (e) {
             dev.close();
+            if (e instanceof DeviceError && e.message === 'no answer from the device') {
+              throw new DeviceError(t('JAMboPAD did not answer over Bluetooth. For factory firmware 0.8.0, use FIND PADS over USB-C or update to 0.8.1.'));
+            }
             throw e;
           }
         }),
