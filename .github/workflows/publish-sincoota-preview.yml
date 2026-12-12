@@ -21,7 +21,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: github-pages
-          run-id: 48983552795
+          run-id: 49007355019
           github-token: ${{ github.token }}
           path: stable
       - name: Download the tested factory 005 firmware
@@ -58,6 +58,10 @@ jobs:
           grep -lF "Controller for firmware operations" dist/assets/*.js
           grep -lF "Engineering" dist/assets/*.js
           grep -lF "Settings GATT session handed off to RCSP without reconnecting" dist/assets/*.js
+          grep -lF "Verified GATT connection was lost before OTA" dist/assets/*.js
+          if grep -lF "Settings GATT handoff interrupted; reconnecting for version check" dist/assets/*.js; then
+            exit 1
+          fi
           grep -lF "RCSP found without a firmware version service" dist/assets/*.js
           cmp ../factory005/app.bin dist/factory005/app.bin
           cmp ../factory005/manifest.json dist/factory005/manifest.json
