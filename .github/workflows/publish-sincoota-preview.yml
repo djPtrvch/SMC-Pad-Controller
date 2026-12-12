@@ -51,7 +51,8 @@ jobs:
           grep -lF "GATT AE02 notification subscription timed out" dist/assets/*.js
           grep -lF "GATT reusing controller connection for RCSP" dist/assets/*.js
           grep -lF "CONTINUE INSTALLATION" dist/assets/*.js
-          grep -lF "CHECK FACTORY LOADER (READ ONLY)" dist/assets/*.js
+          grep -lF "FIND FACTORY 005 LOADER OVER BLUETOOTH" dist/assets/*.js
+          grep -lF "SEARCH FOR FACTORY LOADER AGAIN" dist/assets/*.js
           grep -lF "jambopad-factory" dist/assets/*.js
           grep -lF "Preparing and verifying the JAMboPAD image" dist/assets/*.js
           grep -lF "RECONNECT BLUETOOTH" dist/assets/*.js
