@@ -35,7 +35,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: factory005
-          run-id: 48981442927
+          run-id: 48983392213
           github-token: ${{ github.token }}
           path: factory005
       - name: Build only the web configurator with the published firmware
@@ -53,6 +53,7 @@ jobs:
           grep -lF "CHOOSE BLUETOOTH LOADER" dist/assets/*.js
           grep -lF "Connecting to the previously authorized factory loader" dist/assets/*.js
           grep -lF "Choose the controller side" dist/assets/*.js
+          grep -lF "Two-level pad lighting" dist/assets/*.js
           grep -lF "FIND FACTORY 005 LOADER OVER BLUETOOTH" dist/assets/*.js
           grep -lF "SEARCH FOR FACTORY LOADER AGAIN" dist/assets/*.js
           grep -lF "jambopad-factory" dist/assets/*.js
@@ -67,8 +68,8 @@ jobs:
           grep -lF "RCSP found without a firmware version service" dist/assets/*.js
           cmp ../factory005/app.bin dist/factory005/app.bin
           cmp ../factory005/manifest.json dist/factory005/manifest.json
-          test "$(jq -r .version dist/factory005/manifest.json)" = 0.8.4
-          echo '866202d29fe66db2026d845fbc9ed260bcee747f4a9d6410ea1213256c3c634a  dist/factory005/app.bin' | sha256sum --check
+          test "$(jq -r .version dist/factory005/manifest.json)" = 0.8.5
+          echo '9fddbd456dfce37c5d983e167394a9f81b0513be272848d2db3978a10826a791  dist/factory005/app.bin' | sha256sum --check
       - name: Verify the stable files and add the test route
         run: |
           set -euo pipefail
