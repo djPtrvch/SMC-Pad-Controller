@@ -115,6 +115,11 @@ void Engine::prepareProfileChange(const Profile *next) {
         if (memcmp(&p.ctl[c], &next->ctl[c], sizeof(Control)) != 0)
             memmove(modeButtons + i, modeButtons + i + 1, --modeDepth - i);
     }
+    if (seqDown) {
+        for (int slot = 0; slot < PADS; ++slot)
+            if (seqDown & (1u << slot)) sendSpecialCC(slot, 1);
+        seqDown = 0;
+    }
     lengthPad = -1;
     for (int mode = ACT_SEQ; mode <= ACT_TRACKS; ++mode)
         if (!next || specialMapping(p, (Side)dev.side, mode) != specialMapping(*next, (Side)dev.side, mode))
@@ -167,6 +172,9 @@ void Engine::applyMode() {
     }
     if (mode != padMode || layer != curLayer) {
         releasePads();
+        for (int slot = 0; slot < PADS; ++slot)
+            if (seqDown & (1u << slot)) sendSpecialCC(slot, 1);
+        seqDown = 0;
         memset(menuPad, 0, sizeof menuPad);
         lengthPad = -1;
     }
@@ -205,20 +213,20 @@ int Engine::gridSlot(int pad) const {
     return (3 - row) * 4 + col;
 }
 
-void Engine::sendSpecialCC(int slot) {
+void Engine::sendSpecialCC(int slot, uint8_t value) {
     const uint16_t mapping = specialMapping(prof[dev.active], (Side)dev.side, padMode);
-    const uint8_t status = 0xB0 | (mapping >> 8);
-    const uint8_t cc = (uint8_t)mapping + slot;
-    send(status, cc, 127, 3);
-    send(status, cc, 0, 3);
+    send(0xB0 | (mapping >> 8), (uint8_t)mapping + slot, value, 3);
 }
 
 void Engine::specialPad(int pad, uint32_t now) {
     const int slot = gridSlot(pad);
-    if (padMode != ACT_SEQ && projectPort != PORTS && slot >= tracks) return;
     if (padMode == ACT_SEQ) {
         const int first = padAt((Side)dev.side, 3, 0);
         if (slot != 0 && padState[first] == PAD_HELD && menuPad[first]) {
+            if (seqDown & 1) {
+                sendSpecialCC(0, 1);
+                seqDown &= ~1u;
+            }
             if (lengthPad == slot && now - lengthAt <= 400) {
                 uint8_t length = slot + 1;
                 sendSysex(EV_LENGTH, &length, 1);
@@ -230,13 +238,17 @@ void Engine::specialPad(int pad, uint32_t now) {
             return;
         }
         if (slot == 0) {
-            menuPad[pad] = true; // defer step 1 until release, to distinguish a length gesture
+            menuPad[pad] = true;
             lengthPad = -1;
-            return;
         }
         if (projectPort != PORTS && slot >= stepCount) return;
+        seqDown |= 1u << slot;
+        sendSpecialCC(slot, 127);
+        return;
     }
-    sendSpecialCC(slot);
+    if (projectPort != PORTS && slot >= tracks) return;
+    sendSpecialCC(slot, 127);
+    sendSpecialCC(slot, 0);
 }
 
 // ------------------------------------------------------------------ pads
@@ -255,7 +267,8 @@ void Engine::padSample(int pad, uint16_t raw, uint32_t nowMs) {
             break;
         case PAD_ATTACK:
             if (raw > padPeak[pad]) padPeak[pad] = raw;
-            if (nowMs - padT0[pad] >= s.attackMs || raw < s.offThreshold) {
+            if ((padMode >= ACT_SEQ && !monitor && !identify) ||
+                nowMs - padT0[pad] >= s.attackMs || raw < s.offThreshold) {
                 uint8_t lin = linearVelocity(s, pad, padPeak[pad]);
                 uint8_t vel = lut[lin];
                 padState[pad] = PAD_HELD;
@@ -368,14 +381,16 @@ void Engine::padOff(int pad) {
         uint8_t ev[3] = {0, (uint8_t)pad, 0};
         sendSysex(EV_IDENTIFY, ev, 3);
     }
+    if (padMode == ACT_SEQ) {
+        const int slot = gridSlot(pad);
+        if (seqDown & (1u << slot)) {
+            seqDown &= ~(1u << slot);
+            sendSpecialCC(slot, 0);
+        }
+        if (slot == 0 && menuPad[pad]) lengthPad = -1;
+    }
     if (menuPad[pad]) {
         menuPad[pad] = false;
-        if (padMode == ACT_SEQ && !menu && gridSlot(pad) == 0) {
-            if (lengthPad == -1 && (projectPort == PORTS || stepCount)) {
-                sendSpecialCC(0);
-            }
-            lengthPad = -1;
-        }
         return;
     }
     int16_t was = pressCtl[pad];
@@ -875,12 +890,12 @@ uint32_t Engine::specialColor(int slot) const {
         // A positive mapped button value confirms this item; zero alone
         // cannot distinguish an inactive item from a missing track or step.
         if (!(specialFeedback[padMode - ACT_SEQ] & (1u << slot))) return 0;
-        return paletteRgb(padMode - ACT_SEQ == 2 ? 5 : padMode - ACT_SEQ + 1, 127);
+        return paletteRgb(padMode == ACT_MUTE ? 2 : padMode == ACT_TRACKS ? 5 : 1, 127);
     }
     if (padMode == ACT_SEQ) {
         if (slot >= stepCount) return 0;
         if (slot == playhead) return paletteRgb(5, 127);
-        return paletteRgb(1, (steps & (1u << slot)) ? 127 : DIM_LED);
+        return paletteRgb(1, (steps & (1u << slot)) ? 127 : 4);
     }
     if (slot >= tracks) return 0;
     if (padMode == ACT_MUTE) return paletteRgb(2, (muted & (1u << slot)) ? 127 : DIM_LED);

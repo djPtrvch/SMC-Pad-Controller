@@ -832,7 +832,7 @@ static void testProjectPadModes(Side side) {
     CHECK(hal.rgb[first] == 0xffc000 && hal.rgb[second] == 0xffffff);
     CHECK(hal.rgb[third] != 0 && hal.rgb[last] == 0);
     project({3, 1, 4, 0, 0, 1, 4, 2, 0, 0}, Engine::PORT_USB);
-    CHECK(hal.rgb[first] == paletteRgb(1, DIM_LED) && hal.rgb[second] == 0xffc000);
+    CHECK(hal.rgb[first] == paletteRgb(1, 4) && hal.rgb[second] == 0xffc000);
     hal.out.clear();
     hit(e, second, 900, now, 400);
     CHECK(hal.out.size() == 2 && hal.out.front() == std::vector<uint8_t>({seq, 113, 127}));
@@ -843,7 +843,9 @@ static void testProjectPadModes(Side side) {
     hit(e, fourth, 900, now);
     hit(e, fourth, 900, now);
     e.padSample(first, 0, ++now);
-    CHECK(hal.out.size() == 1 && hal.last() == sysex(EV_LENGTH, {4}));
+    CHECK(hal.out.size() == 3 && hal.last() == sysex(EV_LENGTH, {4}));
+    CHECK(hal.out[0] == std::vector<uint8_t>({seq, 112, 127}));
+    CHECK(hal.out[1] == std::vector<uint8_t>({seq, 112, 1}));
 
     button(4, true);
     CHECK(hal.rgb[third] == 0xff0000 && hal.rgb[first] == paletteRgb(2, DIM_LED));
@@ -885,6 +887,20 @@ static void testProjectPadModes(Side side) {
     tap(7);
     CHECK(e.octave() == 4 && hal.last() == sysex(EV_OCTAVE, {4}));
     tap(5);
+    project({1, 0, 0, 0, 0, 127, 0, 0, 0, 0}, Engine::PORT_BLE_MIDI);
+    // Same frames as ControllerTests.testProjectSnapshotAndControlEvents.
+    const std::vector<uint8_t> sixteen = {0xf0, 0x7d, 0x4a, 0x50, 0x13, 16, 14, 0, 0, 1, 1, 2, 2, 0, 0, 0xf7};
+    const std::vector<uint8_t> fourteen = {0xf0, 0x7d, 0x4a, 0x50, 0x13, 14, 13, 0, 64, 0, 127, 2, 2, 0, 0, 0xf7};
+    const int penultimate = padAt(side, 0, 2);
+    for (auto port : {Engine::PORT_BLE_MIDI, Engine::PORT_USB}) {
+        hal.out.clear();
+        feed(e, sixteen, port);
+        e.tick(++now);
+        CHECK(hal.out.empty() && hal.rgb[penultimate] == 0xffc000 && hal.rgb[last] != 0);
+        feed(e, fourteen, port);
+        e.tick(++now);
+        CHECK(hal.out.empty() && !hal.rgb[penultimate] && !hal.rgb[last]);
+    }
     project({1, 0, 0, 0, 0, 127, 0, 0, 0, 0}, Engine::PORT_BLE_MIDI);
     CHECK(hal.rgb[first] == 0xffc000);
     e.midiReset(Engine::PORT_BLE_MIDI);

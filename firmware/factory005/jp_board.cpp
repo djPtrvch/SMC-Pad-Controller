@@ -51,7 +51,7 @@ public:
     void padShow() override {
         // Increase peak intensity while staying within the old all-white power budget.
         const unsigned budget = 16 * 3 * 255 * 65;
-        const unsigned scale = rgbLoad <= budget / 192 ? 192 : budget / rgbLoad;
+        const unsigned scale = rgbLoad <= budget / 256 ? 256 : budget / rgbLoad;
         smcpad_hw_rgb_brightness(scale - 1);
         dirty = !smcpad_hw_rgb_show();
     }

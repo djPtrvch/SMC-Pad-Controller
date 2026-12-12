@@ -1,7 +1,6 @@
 #include "app_config.h"
 #include "system/includes.h"
 #include "smcpad_board.h"
-#include "smcpad_crash.h"
 #include "usb_midi.h"
 #include "ble_midi.h"
 #include "ble_smcpad.h"
@@ -102,7 +101,6 @@ void smcpad_start(void) {
     static u8 started;
     if (started) return;
     started = 1;
-    smcpad_crash_init();
     os_sem_create(&wake, 0);
     smcpad_hw_init(notify_task);
     ble_smcpad_set_notify(notify_task);

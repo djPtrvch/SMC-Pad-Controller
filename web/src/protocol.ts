@@ -18,7 +18,7 @@ export const ACTIONS = ['PAD BANK', 'OCTAVE UP', 'OCTAVE DOWN', 'KEY NOTE', 'BLU
 export const ACT_LAYER = 0, ACT_ROOT = 3, ACT_BLUETOOTH = 4, ACT_PROFILE = 5, ACT_SCALE = 6;
 export const ACT_KEYS = 7, ACT_SEQ = 8, ACT_MUTE = 9, ACT_TRACKS = 10;
 export const SPECIAL_MODES = [ACT_SEQ, ACT_MUTE, ACT_TRACKS] as const;
-export const DIM_LED = 4;
+export const DIM_LED = 12;
 export const LAYER_TYPES = ['OFF', 'CUSTOM', 'KEYS'] as const;   // a layer is a pad bank in the interface
 export const LAYER_OFF = 0, LAYER_CUSTOM = 1, LAYER_KEYS = 2;
 export const KEYS_LAYOUTS = ['CHROMATIC', 'IN KEY'] as const;

@@ -10,7 +10,7 @@ from uuid import UUID
 
 ROOT = Path(__file__).resolve().parents[1]
 BOARD = Path("apps/spp_and_le/board/br25")
-VERSION = "0.8.8"
+VERSION = "0.8.9"
 
 
 def replace(text, old, new):
@@ -130,15 +130,34 @@ static void enable_in_app_core(int en)""")
     text = replace(text, "        con_handle = little_endian_read_16(packet, 0);", r"""        con_handle = little_endian_read_16(packet, 0);
         // JieLi supplies the HCI LE Connection Complete event, with type and address at bytes 7–13.
         memcpy(peer, ext_param + 7, sizeof peer);
+        peer[0] &= 1;
+        peer_is_bonded = ble_list_check_addr_is_exist(peer + 1, peer[0]);
+        u8 identity[6];
+        if (ble_list_get_id_addr(peer + 1, peer[0], identity))
+            memcpy(peer + 1, identity, sizeof identity);
         if (handoff) {
-            if (!memcmp(peer, blocked_peer, sizeof peer)) {
+            if (!memcmp(peer + 1, blocked_peer + 1, 6)) {
                 ble_comm_disconnect(con_handle);
                 break;
             }
             if (handoff_timer) sys_timeout_del(handoff_timer);
             finish_handoff(NULL);
         }""")
+    # The SDK passes HCI status in packet[2]: zero is success.
+    text = replace(text, "link_encrypted = packet[2] ? 1 : 0;", "link_encrypted = packet[2] == 0;")
+    text = replace(text, "if (packet[3] == LINK_ENCRYPTION_RECONNECT)",
+                   "if (!packet[2] && packet[3] == LINK_ENCRYPTION_RECONNECT)")
+    # A bonded central may restore encryption after writing the MIDI CCC.
+    # Preserve its stored keys instead of requesting pairing in that window.
+    text = replace(text, "static u8 link_encrypted, pair_asked;",
+                   "static u8 peer_is_bonded;\nstatic u8 link_encrypted, pair_asked;")
+    text = replace(text, "if (h && !link_encrypted && !pair_asked)",
+                   "if (h && !peer_is_bonded && !link_encrypted && !pair_asked)")
     ble.write_text(text)
+    header = board / "smcpad_board.h"
+    text = replace(header.read_text(), "SMCPAD_BTN_DEBOUNCE_FRAMES 48",
+                   "SMCPAD_BTN_DEBOUNCE_FRAMES 16")
+    header.write_text(text)
 
     usb = args.sdk / "apps/common/device/usb/device/usb_midi.c"
     text = replace(usb.read_text(), "void usb_midi_get_product_str(u8 *ptr)",
@@ -152,6 +171,22 @@ static void enable_in_app_core(int en)""")
     app.write_text(text)
     header = board / "ble_smcpad.h"
     header.write_text(replace(header.read_text(), '"SMC-PAD"', '"JAMboPAD"'))
+    # Fit the 005 partition by omitting RCSP debug console output.
+    rcsp = args.sdk / "apps/common/third_party_profile/jieli/JL_rcsp"
+    for path in (rcsp / "rcsp_bluetooth.c", rcsp / "rcsp_updata/rcsp_user_update.c"):
+        text = replace(path.read_text(), "#define RCSP_DEBUG_EN", "/* RCSP debug output disabled. */")
+        # This source guards the logging macros with the protocol flag.
+        if path.name == "rcsp_user_update.c":
+            text = replace(text, "#ifdef RCSP_BTMATE_EN\n#define rcsp_putchar",
+                           "#ifdef RCSP_DEBUG_EN\n#define rcsp_putchar")
+        path.write_text(text)
+
+    for path, flag in (
+        (rcsp / "rcsp_updata/rcsp_ch_loader_download.c", "LMP_CH_UPDATE_DEBUG_EN\t1"),
+        (rcsp.parents[1] / "common/custom_cfg.c", "CUSTOM_CFG_DEBUG_EN 1"),
+    ):
+        path.write_text(replace(path.read_text(), flag, flag[:-1] + "0"))
+
     mk = board / "Makefile"
     sources = " ".join(str(BOARD / f"{name}.cpp") for name in ("jp_config", "jp_engine", "jp_board"))
     text = replace(mk.read_text(), "cpp_SRC_FILES :=", "cpp_SRC_FILES := " + sources)
@@ -186,7 +221,7 @@ static void enable_in_app_core(int en)""")
             app.extend(data.read_bytes())
     # The smaller stock code window also contains config.dat and md5.bin.
     if (len(app) + 3) // 4 * 4 + 0x1120 + 0x360 + 0x180 + 0x40 > 0x25A00:
-        raise ValueError("JAMboPAD exceeds the factory OTA code partition")
+        raise ValueError(f"JAMboPAD exceeds the factory OTA code partition: {len(app)} bytes")
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "app.bin").write_bytes(app)
     (args.output / "manifest.json").write_text(json.dumps({
