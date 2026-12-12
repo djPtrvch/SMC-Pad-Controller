@@ -338,7 +338,7 @@ export function chooseSettingsDevice(extraServices: BluetoothServiceUUID[] = [])
   });
 }
 
-export async function bluetoothLink(dev: BluetoothDevice): Promise<Link> {
+export async function bluetoothLink(dev: BluetoothDevice, preserveOnMissingService = false): Promise<Link> {
   if (!dev.gatt) throw new DeviceError('Bluetooth GATT is unavailable');
   const gatt = dev.gatt;
   let stage = 'connecting to JAMboPAD';
@@ -441,7 +441,8 @@ export async function bluetoothLink(dev: BluetoothDevice): Promise<Link> {
     return await withBleDeadline(5000, () => stage, signal =>
       Promise.race([setupDisconnected, openSettings(signal)]));
   } catch (error) {
-    close();
+    if (preserveOnMissingService && error instanceof DOMException && error.name === 'NotFoundError' && !notification && gatt.connected) clear();
+    else close();
     throw error;
   }
 }
