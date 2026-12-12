@@ -84,7 +84,7 @@ static void finish_handoff(void *unused)
     handoff = 0;
     handoff_timer = 0;
 }
-static void switch_peer_in_app_core(void)
+static void switch_peer_in_app_core(int unused)
 {
     if (!handoff || !con_handle) {
         handoff = 0;
@@ -98,10 +98,10 @@ static void switch_peer_in_app_core(void)
 }
 void ble_smcpad_switch_peer(void)
 {
-    int msg[2] = {(int)switch_peer_in_app_core, 0};
+    int msg[3] = {(int)switch_peer_in_app_core, 1, 0};
     if (!con_handle) return;
     handoff = 1;
-    if (os_taskq_post_type("app_core", Q_CALLBACK, 2, msg)) handoff = 0;
+    if (os_taskq_post_type("app_core", Q_CALLBACK, 3, msg)) handoff = 0;
 }
 u8 ble_smcpad_handoff_pending(void) { return handoff; }
 static void enable_in_app_core(int en)""")
