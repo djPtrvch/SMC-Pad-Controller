@@ -24,19 +24,26 @@ jobs:
           run-id: 48821839767
           github-token: ${{ github.token }}
           path: stable
-      - name: Download the tested 0.8.1 firmware assets
+      - name: Download the previously published legacy firmware assets
         uses: actions/download-artifact@v4
         with:
           name: github-pages
           run-id: 48888224078
           github-token: ${{ github.token }}
           path: preview
+      - name: Download the tested factory 005 firmware
+        uses: actions/download-artifact@v4
+        with:
+          name: factory005
+          run-id: 48950641054
+          github-token: ${{ github.token }}
+          path: factory005
       - name: Build only the web configurator with the published firmware
         run: |
           set -euo pipefail
           mkdir -p previous web/public
           tar --extract --file=preview/artifact.tar --directory=previous
-          cp -a previous/{firmware,install,factory005} web/public/
+          cp -a previous/{firmware,install} factory005 web/public/
           cd web
           npm ci
           npm test
@@ -49,9 +56,10 @@ jobs:
           grep -lF "Preparing and verifying the JAMboPAD image" dist/assets/*.js
           grep -lF "RECONNECT BLUETOOTH" dist/assets/*.js
           grep -lF "The right side already has a controller" dist/assets/*.js
-          cmp ../previous/factory005/app.bin dist/factory005/app.bin
-          cmp ../previous/factory005/manifest.json dist/factory005/manifest.json
-          test "$(jq -r .version dist/factory005/manifest.json)" = 0.8.1
+          grep -lF "Hold the physical Bluetooth button" dist/assets/*.js
+          cmp ../factory005/app.bin dist/factory005/app.bin
+          cmp ../factory005/manifest.json dist/factory005/manifest.json
+          test "$(jq -r .version dist/factory005/manifest.json)" = 0.8.2
       - name: Verify the stable files and add the test route
         run: |
           set -euo pipefail
