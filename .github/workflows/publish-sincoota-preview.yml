@@ -21,14 +21,14 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: github-pages
-          run-id: 49007355019
+          run-id: 49009164374
           github-token: ${{ github.token }}
           path: stable
       - name: Download the tested factory 005 firmware
         uses: actions/download-artifact@v4
         with:
           name: factory005
-          run-id: 49007184731
+          run-id: 49011097076
           github-token: ${{ github.token }}
           path: factory005
       - name: Build only the web configurator with the published firmware
@@ -54,6 +54,7 @@ jobs:
           grep -lF "Hold Bluetooth for one second" dist/assets/*.js
           grep -lF "Select the Bluetooth loader to try again." dist/assets/*.js
           grep -lF "palette-pair" dist/assets/*.js
+          grep -lF "Button LED" dist/assets/*.js
           grep -lF "CONNECT USB" dist/assets/*.js
           grep -lF "Controller for firmware operations" dist/assets/*.js
           grep -lF "Engineering" dist/assets/*.js
@@ -65,8 +66,8 @@ jobs:
           grep -lF "RCSP found without a firmware version service" dist/assets/*.js
           cmp ../factory005/app.bin dist/factory005/app.bin
           cmp ../factory005/manifest.json dist/factory005/manifest.json
-          test "$(jq -r .version dist/factory005/manifest.json)" = 0.8.6
-          echo '1b85278f7d9921bf880df03b77764aefae850b30358e081a2b2dbd21650fafd9  dist/factory005/app.bin' | sha256sum --check
+          test "$(jq -r .version dist/factory005/manifest.json)" = 0.8.7
+          echo '78789db7356f867bf94cdc16047af3d67eabf6403d282987e37d9c1275eacc96  dist/factory005/app.bin' | sha256sum --check
       - name: Verify the stable files and add the test route
         run: |
           set -euo pipefail
