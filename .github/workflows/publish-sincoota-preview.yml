@@ -21,14 +21,14 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: github-pages
-          run-id: 49009164374
+          run-id: 49011278565
           github-token: ${{ github.token }}
           path: stable
       - name: Download the tested factory 005 firmware
         uses: actions/download-artifact@v4
         with:
           name: factory005
-          run-id: 49011097076
+          run-id: 49013846588
           github-token: ${{ github.token }}
           path: factory005
       - name: Build only the web configurator with the published firmware
@@ -43,7 +43,7 @@ jobs:
           npm run build
           grep -lF "GATT AE02 notification subscription timed out" dist/assets/*.js
           grep -lF "GATT reusing controller connection for RCSP" dist/assets/*.js
-          grep -lF "CHOOSE BLUETOOTH LOADER" dist/assets/*.js
+          grep -lF "Select Bluetooth device" dist/assets/*.js
           grep -lF "Connecting to the previously authorized factory loader" dist/assets/*.js
           grep -lF "Choose the controller side" dist/assets/*.js
           grep -lF "FIND FACTORY 005 LOADER OVER BLUETOOTH" dist/assets/*.js
@@ -52,7 +52,8 @@ jobs:
           grep -lF "RECONNECT BLUETOOTH" dist/assets/*.js
           grep -lF "The right side already has a controller" dist/assets/*.js
           grep -lF "Hold Bluetooth for one second" dist/assets/*.js
-          grep -lF "Select the Bluetooth loader to try again." dist/assets/*.js
+          grep -lF "Select the Bluetooth device to try again." dist/assets/*.js
+          grep -lF "FIRST CC" dist/assets/*.js
           grep -lF "palette-pair" dist/assets/*.js
           grep -lF "Button LED" dist/assets/*.js
           grep -lF "CONNECT USB" dist/assets/*.js
@@ -66,8 +67,8 @@ jobs:
           grep -lF "RCSP found without a firmware version service" dist/assets/*.js
           cmp ../factory005/app.bin dist/factory005/app.bin
           cmp ../factory005/manifest.json dist/factory005/manifest.json
-          test "$(jq -r .version dist/factory005/manifest.json)" = 0.8.7
-          echo '78789db7356f867bf94cdc16047af3d67eabf6403d282987e37d9c1275eacc96  dist/factory005/app.bin' | sha256sum --check
+          test "$(jq -r .version dist/factory005/manifest.json)" = 0.8.8
+          echo '78d856115e5a7fedfeb19afda1e6bf89c8e5dd6142029e9c4c20f6bc00257cb1  dist/factory005/app.bin' | sha256sum --check
       - name: Verify the stable files and add the test route
         run: |
           set -euo pipefail
