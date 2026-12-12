@@ -1,11 +1,11 @@
 import { cachedStock005 } from '../stock-cache'
 import { withBleDeadline } from '../ble-deadline'
-import { BLE_SERVICE, bluetoothSupported, midiSupported } from '../device'
+import { BLE_SERVICE, bluetoothSupported, chooseBluetoothDevice, midiSupported } from '../device'
 import { factoryVersion } from '../factory-device'
 import { assembleFactoryImage } from '../factory-image'
 import { t } from '../i18n'
 import { diagnoseRcsp, isStockRecoveryLoader, isStockRecoveryName, restoreStockFromLoader, transferUfw } from '../rcsp-ota'
-import { changed } from '../state'
+import { app, changed, releaseBluetoothSettings } from '../state'
 import { readStock005 } from '../stock-image'
 import { h } from './dom'
 
@@ -28,6 +28,7 @@ let logView: HTMLPreElement | undefined
 let selectLoader: ((unfiltered?: boolean) => Promise<void>) | null = null
 let selectingLoader = false
 let showAllLoaders = false
+export const factoryBluetoothBusy = () => busy
 
 async function chooseLoader() {
   if (!selectLoader || selectingLoader) return
@@ -70,6 +71,7 @@ function beginTrace(operation: string) {
 }
 
 async function diagnose(selected: BluetoothDevice) {
+  releaseBluetoothSettings(selected.id)
   beginTrace(`Read-only Bluetooth OTA diagnostic · firmware ${version}`)
   try {
     await withBleDeadline(12000, () => 'Bluetooth OTA diagnostic', signal => diagnoseRcsp(selected, log, false, signal))
@@ -90,6 +92,7 @@ async function identifyRecovery(selected: BluetoothDevice) {
 }
 
 async function recover(selected: BluetoothDevice, file: Blob) {
+  releaseBluetoothSettings(selected.id)
   beginTrace('Restore original SMC-PAD_005 via mandatory loader')
   recoveryDevice = undefined
   try {
@@ -120,7 +123,7 @@ async function copyTrace() {
 }
 
 async function perform(action: () => Promise<void>) {
-  if (busy) return
+  if (busy || app.connectingBluetooth) return
   busy = true
   status = ''
   percent = undefined
@@ -137,12 +140,15 @@ async function perform(action: () => Promise<void>) {
 }
 
 async function connect(useUsb = false, recoveryOnly = false) {
-  const selected = await navigator.bluetooth.requestDevice({
+  const selected = await chooseBluetoothDevice({
     filters: [{ name: 'SMC-PAD' }, { name: 'SMC Pad' }, { name: 'SMC PAD' }, { namePrefix: 'JAMboPAD' }],
     optionalServices: [0xae00, 0xae40, BLE_SERVICE, 0x180a, 0x180f, '03b80e5a-ede8-4b33-a751-6ce34ec4c700'],
   })
+  if (!selected) return
+  releaseBluetoothSettings(selected.id)
   recoveryDevice = undefined
-  if (device && device.id !== selected.id) device.gatt?.disconnect()
+  if (device && device.id !== selected.id && !app.units.some(unit =>
+    unit.dev?.connected && unit.dev.link.bluetoothDevice?.id === device?.id)) device.gatt?.disconnect()
   device = undefined
   version = ''
   status = t('Detecting controller firmware')
@@ -228,6 +234,7 @@ async function prepareTarget() {
 }
 
 async function flash(selected: BluetoothDevice, image: Uint8Array, expected: string) {
+  releaseBluetoothSettings(selected.id)
   beginTrace(`Bluetooth OTA · current firmware ${version} · target ${expected}`)
   // Recheck the live device. Page state may be stale after a power cycle.
   try {
@@ -295,12 +302,13 @@ export function factoryInstallSection(legacy: HTMLElement, legacyActive: boolean
   const selected = device
   const loader = recoveryDevice
   const installLabel = version === 'SMC-PAD_005' ? 'Install JAMboPAD' : 'Update JAMboPAD'
+  const disabled = busy || app.connectingBluetooth
   logView = trace.length ? h('pre', { class: 'log', tabindex: 0, 'aria-label': t('Bluetooth OTA log') }, traceText()) : undefined
   return h('div', { class: 'stock-install' },
     h('h3', {}, 'FACTORY 005 FIRMWARE'),
     h('p', { class: 'hint' }, 'Turn on Bluetooth on one charged SMC-PAD and unplug USB.'),
     h('div', { class: 'row' },
-      h('button', { disabled: busy || !bluetoothSupported(), onclick: () => void perform(() => connect()) }, 'CONNECT CONTROLLER'),
+      h('button', { disabled: disabled || !bluetoothSupported(), onclick: () => void perform(() => connect()) }, 'CONNECT CONTROLLER'),
       loader ? h('span', {}, 'Factory recovery mode') :
         version ? h('span', {}, version === 'JAMboPAD_000' ? 'JAMboPAD (safe mode)' : version) : null,
     ),
@@ -314,12 +322,12 @@ export function factoryInstallSection(legacy: HTMLElement, legacyActive: boolean
     stockFile && (selected || loader) ? h('p', { class: 'hint' }, cacheUnavailable ?
       'Recovery file verified for this session. The browser could not save it.' : 'Factory recovery image verified') : null,
     h('div', { class: 'row' },
-      selected ? h('button', { class: 'primary', disabled: busy || !stock, onclick: () => void perform(async () => {
+      selected ? h('button', { class: 'primary', disabled: disabled || !stock, onclick: () => void perform(async () => {
         const next = await prepareTarget()
         status = ''
         if (confirm(`${t(installLabel)} ${next.version}?`)) await flash(selected, next.image, next.version)
       }) }, t(installLabel)) : null,
-      loader || selected && version !== 'SMC-PAD_005' ? h('button', { disabled: busy || !stockFile, onclick: () => {
+      loader || selected && version !== 'SMC-PAD_005' ? h('button', { disabled: disabled || !stockFile, onclick: () => {
         const file = stockFile
         if (file && confirm(t('Restore SMC-PAD_005? This reinstalls the factory presets.')))
           void perform(() => loader ? recover(loader, file) : flash(selected!, stock!, 'SMC-PAD_005'))
@@ -335,11 +343,11 @@ export function factoryInstallSection(legacy: HTMLElement, legacyActive: boolean
     } },
       h('summary', {}, 'Advanced'),
       h('div', { class: 'row' },
-        h('button', { disabled: busy || !bluetoothSupported() || !midiSupported(), onclick: () =>
+        h('button', { disabled: disabled || !bluetoothSupported() || !midiSupported(), onclick: () =>
           void perform(() => connect(true)) }, 'CONNECT JAMboPAD 0.8.0 WITH USB VERSION CHECK'),
-        selected ? h('button', { disabled: busy, onclick: () => void perform(() => diagnose(selected)) },
+        selected ? h('button', { disabled, onclick: () => void perform(() => diagnose(selected)) },
           'CHECK BLUETOOTH OTA (READ ONLY)') : null,
-        h('button', { disabled: busy || !bluetoothSupported(), onclick: () => void perform(() => connect(false, true)) },
+        h('button', { disabled: disabled || !bluetoothSupported(), onclick: () => void perform(() => connect(false, true)) },
           'CHECK FACTORY LOADER (READ ONLY)'),
         logView ? h('button', { onclick: () => void copyTrace() }, 'COPY BLUETOOTH OTA LOG') : null,
       ),

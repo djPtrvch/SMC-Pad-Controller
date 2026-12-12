@@ -7,6 +7,9 @@ import {
 export interface Link {
   name: string;
   midiInputId?: string;
+  bluetoothDevice?: BluetoothDevice;
+  isConnected?(): boolean;
+  onDisconnect?: () => void;
   send(bytes: Uint8Array): void | Promise<void>;
   onMessage: ((bytes: Uint8Array) => void) | null;
   close(): void;
@@ -22,6 +25,9 @@ export type DeviceEvent =
   | { kind: 'midi'; bytes: Uint8Array };
 
 export class DeviceError extends Error {}
+export class DeviceDisconnected extends DeviceError {
+  constructor() { super('Controller disconnected'); }
+}
 class DeviceTimeout extends DeviceError {}
 
 const STATUS = ['OK', 'bad arguments', 'storage error'];
@@ -32,10 +38,21 @@ export class Device {
     acceptIdentifyEvent: boolean; identifyEventSeen: boolean;
   }>();
   private queue: Promise<unknown> = Promise.resolve();
+  private closed = false;
   listeners = new Set<(e: DeviceEvent) => void>();
+  onDisconnect?: () => void;
 
   constructor(readonly link: Link) {
     link.onMessage = (b) => this.receive(b);
+    link.onDisconnect = () => this.disconnected();
+  }
+
+  get connected() { return !this.closed && (this.link.isConnected?.() ?? true); }
+
+  private disconnected() {
+    if (this.closed) return;
+    this.close();
+    this.onDisconnect?.();
   }
 
   private receive(b: Uint8Array) {
@@ -90,6 +107,11 @@ export class Device {
   request(cmd: number, data: ArrayLike<number> = [], timeoutMs = 1500): Promise<Uint8Array> {
     const run = () =>
       new Promise<Uint8Array>((resolve, reject) => {
+        if (!this.connected) {
+          this.disconnected();
+          reject(new DeviceDisconnected());
+          return;
+        }
         const timer = window.setTimeout(() => {
           this.waiting.delete(cmd);
           if (request.identifyEventSeen) resolve(new Uint8Array());
@@ -117,6 +139,7 @@ export class Device {
   async hello(): Promise<Hello> {
     const d = await this.request(CMD.HELLO, [], 800);
     if (d[3] !== FORMAT_VERSION) throw new DeviceError(`the pad has firmware ${d[0]}.${d[1]}.${d[2]} (format ${d[3]}): update it (DEVICE → FIRMWARE)`);
+    if (d[4] !== Side.RIGHT && d[4] !== Side.LEFT) throw new DeviceError('Controller reported an invalid side');
     return { fw: `${d[0]}.${d[1]}.${d[2]}`, format: d[3], side: d[4] as Side, active: d[5], profiles: d[6], thru: d[7], controlsOut: d[8], layer: d[9], ble: d[10] ?? 0 };
   }
 
@@ -159,7 +182,16 @@ export class Device {
   }
 
   close() {
+    if (this.closed) return;
+    this.closed = true;
+    this.link.onMessage = null;
+    this.link.onDisconnect = undefined;
     this.link.close();
+    for (const request of this.waiting.values()) {
+      clearTimeout(request.timer);
+      request.reject(new DeviceDisconnected());
+    }
+    this.waiting.clear();
   }
 }
 
@@ -178,20 +210,69 @@ export async function midiAccess(): Promise<MIDIAccess> {
 
 export interface PortPair { name: string; input: MIDIInput; output: MIDIOutput }
 
-// inputs and outputs paired by name (an SMC-PAD shows up as one of each)
-export async function midiPorts(): Promise<PortPair[]> {
-  const a = await midiAccess();
-  const outs = Array.from(a.outputs.values());
+function isSmcPort(port: MIDIPort) {
+  return /^SMC[ -]PAD(?:$|[^a-z0-9])/i.test(port.name ?? '');
+}
+
+function auxiliaryPort(port: MIDIPort) {
+  return /(?:^|[^a-z0-9])(?:Private|MCP)$/i.test(port.name ?? '');
+}
+
+/** Android exposes the product name on each cable. Find Master by its read-only JAMboPAD HELLO. */
+function masterReply(inputs: MIDIInput[], output: MIDIOutput) {
+  return new Promise<MIDIInput | undefined>(resolve => {
+    const listeners = inputs.map(input => ({
+      input,
+      receive(event: Event) {
+        const data = (event as MIDIMessageEvent).data;
+        const message = data && parseSysex(new Uint8Array(data));
+        if (message && message.cmd === (CMD.HELLO | REPLY) && message.data.length >= 12 &&
+            message.data[0] === 0 && (message.data[5] === Side.RIGHT || message.data[5] === Side.LEFT))
+          finish(input);
+      },
+    }));
+    const timer = setTimeout(finish, 500);
+    function finish(input?: MIDIInput) {
+      clearTimeout(timer);
+      for (const { input, receive } of listeners) input.removeEventListener('midimessage', receive);
+      resolve(input);
+    }
+    for (const { input, receive } of listeners) input.addEventListener('midimessage', receive);
+    try { output.send(sysex(CMD.HELLO)); } catch { finish(); }
+  });
+}
+
+export async function pairMidiPorts(inputs: MIDIInput[], outputs: MIDIOutput[]): Promise<PortPair[]> {
   const pairs: PortPair[] = [];
+  // Factory 005 keeps three USB cables. The 0.8.x application uses cable 0 (Master) for SysEx and MIDI.
+  const smcInputs = inputs.filter(port => isSmcPort(port) && !auxiliaryPort(port));
+  const smcOutputs = outputs.filter(port => isSmcPort(port) && !auxiliaryPort(port));
+  if (smcInputs.length === 1 && smcOutputs.length === 1) {
+    pairs.push({ name: 'SMC-PAD', input: smcInputs[0], output: smcOutputs[0] });
+  } else {
+    for (const output of smcOutputs) {
+      const available = smcInputs.filter(input => !pairs.some(pair => pair.input === input));
+      if (!available.length) break;
+      const input = await masterReply(available, output);
+      if (input) pairs.push({ name: 'SMC-PAD', input, output });
+    }
+  }
+  const otherOutputs = outputs.filter(port => !isSmcPort(port));
   const used = new Set<MIDIOutput>();
-  a.inputs.forEach((input) => {
-    const output = outs.find((o) => !used.has(o) && o.name === input.name) ?? outs.find((o) => !used.has(o) && o.manufacturer === input.manufacturer);
+  for (const input of inputs.filter(port => !isSmcPort(port))) {
+    const output = otherOutputs.find(o => !used.has(o) && o.name === input.name) ??
+      otherOutputs.find(o => !used.has(o) && o.manufacturer === input.manufacturer);
     if (output) {
       used.add(output);
       pairs.push({ name: input.name ?? 'MIDI device', input, output });
     }
-  });
+  }
   return pairs;
+}
+
+export async function midiPorts(): Promise<PortPair[]> {
+  const access = await midiAccess();
+  return pairMidiPorts(Array.from(access.inputs.values()), Array.from(access.outputs.values()));
 }
 
 export function midiLink(pair: PortPair): Link {
@@ -199,16 +280,24 @@ export function midiLink(pair: PortPair): Link {
     name: pair.name,
     midiInputId: pair.input.id,
     onMessage: null,
+    isConnected: () => pair.input.state !== 'disconnected' && pair.output.state !== 'disconnected',
     send: (b) => pair.output.send(b),
     close: () => {
       pair.input.removeEventListener('midimessage', receive);
+      pair.input.removeEventListener('statechange', stateChanged);
+      pair.output.removeEventListener('statechange', stateChanged);
     },
   };
   function receive(event: Event) {
     const e = event as MIDIMessageEvent;
     if (e.data && link.onMessage) link.onMessage(new Uint8Array(e.data));
   }
+  function stateChanged() {
+    if (!link.isConnected?.()) link.onDisconnect?.();
+  }
   pair.input.addEventListener('midimessage', receive);
+  pair.input.addEventListener('statechange', stateChanged);
+  pair.output.addEventListener('statechange', stateChanged);
   return link;
 }
 
@@ -219,67 +308,119 @@ export const BLE_SERVICE = '4a50c0f1-0b1e-4d1a-9a7d-7d4a50000001';
 export const BLE_CHAR = '4a50c0f1-0b1e-4d1a-9a7d-7d4a50000002';
 export const bluetoothSupported = () => typeof navigator !== 'undefined' && 'bluetooth' in navigator;
 
-export async function bluetoothLink(): Promise<Link> {
-  const dev = await navigator.bluetooth.requestDevice({
+export async function chooseBluetoothDevice(options: RequestDeviceOptions) {
+  try {
+    return await navigator.bluetooth.requestDevice(options);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'NotFoundError') return undefined;
+    throw error;
+  }
+}
+
+export function chooseSettingsDevice() {
+  return chooseBluetoothDevice({
     filters: [{ namePrefix: 'JAMboPAD' }, { name: 'SMC-PAD' }],
     optionalServices: [BLE_SERVICE],
   });
+}
+
+export async function bluetoothLink(dev: BluetoothDevice): Promise<Link> {
+  if (!dev.gatt) throw new DeviceError('Bluetooth GATT is unavailable');
   const gatt = dev.gatt;
-  if (!gatt) throw new DeviceError('Bluetooth GATT is unavailable');
   let stage = 'connecting to JAMboPAD';
+  let open = true;
+  let connectedOnce = false;
   let notification: BluetoothRemoteGATTCharacteristic | undefined;
-  let onNotify: (() => void) | undefined;
-  function close() {
-    if (onNotify) notification?.removeEventListener('characteristicvaluechanged', onNotify);
-    gatt?.disconnect();
+  let link: Link | undefined;
+  let buf: number[] = [];
+  let failSetup: (error: Error) => void = () => {};
+  const setupDisconnected = new Promise<never>((_, reject) => { failSetup = reject; });
+  function clear() {
+    open = false;
+    buf = [];
+    dev.removeEventListener('gattserverdisconnected', disconnected);
+    notification?.removeEventListener('characteristicvaluechanged', onNotify);
   }
-  try {
-    return await withBleDeadline(5000, () => stage, async signal => {
-      const server = gatt.connected ? gatt : await gatt.connect();
-      if (signal.aborted) gatt.disconnect();
-      signal.throwIfAborted();
-      stage = 'discovering JAMboPAD settings service';
-      const service = await server.getPrimaryService(BLE_SERVICE);
-      signal.throwIfAborted();
-      const ch = await service.getCharacteristic(BLE_CHAR);
-      signal.throwIfAborted();
-      notification = ch;
-      let buf: number[] = [];
-      const link: Link = {
-        name: dev.name ?? 'JAMboPAD (Bluetooth)',
-        onMessage: null,
-        send: (b) => {
-          // one write at a time, in order
-          for (let i = 0; i < b.length; i += 20) {
-            const piece = b.slice(i, i + 20);
-            queue = queue.then(() => ch.writeValueWithoutResponse(piece));
-          }
-          const sent = queue;
-          queue = sent.catch(() => undefined);
-          return sent.then(() => undefined);
-        },
-        close,
-      };
-      let queue: Promise<unknown> = Promise.resolve();
-      onNotify = () => {
-        const v = ch.value!;
-        for (let i = 0; i < v.byteLength; i++) {
-          const x = v.getUint8(i);
-          if (x === 0xf0) buf = [];
-          buf.push(x);
-          if (x === 0xf7) {
-            if (buf[0] === 0xf0) link.onMessage?.(Uint8Array.from(buf));
-            buf = [];
+  function close() {
+    if (!open) return;
+    clear();
+    gatt.disconnect();
+  }
+  function disconnected() {
+    if (!open || !connectedOnce || gatt.connected) return;
+    clear();
+    if (link) link.onDisconnect?.();
+    else failSetup(new DeviceDisconnected());
+  }
+  function onNotify() {
+    const value = notification?.value;
+    if (!open || !gatt.connected || !value) return;
+    for (let i = 0; i < value.byteLength; i++) {
+      const byte = value.getUint8(i);
+      if (byte === 0xf0) buf = [];
+      buf.push(byte);
+      if (byte === 0xf7) {
+        if (buf[0] === 0xf0) link?.onMessage?.(Uint8Array.from(buf));
+        buf = [];
+      }
+    }
+  }
+  const checkConnected = () => {
+    if (!open || !gatt.connected) {
+      disconnected();
+      throw new DeviceDisconnected();
+    }
+  };
+  async function openSettings(signal: AbortSignal): Promise<Link> {
+  signal.addEventListener('abort', close, { once: true });
+  if (!gatt.connected) await gatt.connect();
+  signal.throwIfAborted();
+  connectedOnce = true;
+  checkConnected();
+  stage = 'discovering JAMboPAD settings service';
+  const service = await gatt.getPrimaryService(BLE_SERVICE);
+  signal.throwIfAborted();
+  checkConnected();
+  const ch = await service.getCharacteristic(BLE_CHAR);
+  signal.throwIfAborted();
+  checkConnected();
+  notification = ch;
+  ch.addEventListener('characteristicvaluechanged', onNotify);
+  stage = 'enabling JAMboPAD settings notifications';
+  await ch.startNotifications();
+  signal.throwIfAborted();
+  checkConnected();
+  let queue = Promise.resolve();
+  link = {
+    name: dev.name ?? 'JAMboPAD (Bluetooth)',
+    bluetoothDevice: dev,
+    isConnected: () => open && gatt.connected,
+    onMessage: null,
+    send(bytes) {
+      const sent = queue.then(async () => {
+        for (let i = 0; i < bytes.length; i += 20) {
+          checkConnected();
+          try {
+            await ch.writeValueWithoutResponse(bytes.slice(i, i + 20));
+            checkConnected();
+          } catch (error) {
+            checkConnected();
+            throw error;
           }
         }
-      };
-      ch.addEventListener('characteristicvaluechanged', onNotify);
-      stage = 'enabling JAMboPAD settings notifications';
-      await ch.startNotifications();
-      signal.throwIfAborted();
-      return link;
+      });
+      queue = sent.catch(() => {});
+      return sent;
+    },
+    close,
+  };
+  return link;
+  }
 
-    });
+  dev.addEventListener('gattserverdisconnected', disconnected);
+  try {
+    return await withBleDeadline(5000, () => stage, signal =>
+      Promise.race([setupDisconnected, openSettings(signal)]));
   } catch (error) {
     close();
     throw error;

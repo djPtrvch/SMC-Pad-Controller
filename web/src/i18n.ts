@@ -84,6 +84,11 @@ const RU: Record<string, string> = {
   'TRS type A or B is the wiring inside the pad, not a setting: use the matching adapter (or a switchable one).':
     'Тип TRS A или B — это проводка внутри пэда, а не настройка: нужен переходник того же типа (или переключаемый).',
   DISCONNECT: 'ОТКЛЮЧИТЬ', 'UPDATE FIRMWARE': 'ОБНОВИТЬ ПРОШИВКУ', FIRMWARE: 'ПРОШИВКА',
+  'RECONNECT BLUETOOTH': 'ПОДКЛЮЧИТЬ BLUETOOTH СНОВА',
+  'Controller disconnected': 'Контроллер отключился',
+  'Controller reported an invalid side': 'Контроллер передал неизвестную сторону',
+  'The right side already has a controller': 'К правой стороне уже подключён контроллер',
+  'The left side already has a controller': 'К левой стороне уже подключён контроллер',
   'The pad restarts into its bootloader (the SHIFT light blinks). Tap CONNECT BOOTLOADER and pick “SMC-PAD bootloader”.':
     'Пэд перезапускается в загрузчик (мигает подсветка SHIFT). Нажмите ПОДКЛЮЧИТЬ ЗАГРУЗЧИК и выберите «SMC-PAD bootloader».',
   'CONNECT BOOTLOADER': 'ПОДКЛЮЧИТЬ ЗАГРУЗЧИК', CANCEL: 'ОТМЕНА',

@@ -1,5 +1,5 @@
 // The configurator's state: two units (LEFT and RIGHT), each with its device (if connected) and profiles.
-import { Device, DeviceEvent } from './device';
+import { Device, DeviceDisconnected, DeviceEvent } from './device';
 import { CTL_BUTTON0, CTL_KNOB0, Hello, PROFILES, Profile, Side, defaultProfile } from './protocol';
 import { SimDevice } from './sim';
 
@@ -15,6 +15,7 @@ export interface Unit {
   layer: number;          // the pad layer shown in LAYOUT
   unsaved: boolean;       // sent to the device, not yet written to its flash
   identify: boolean;
+  reconnectBluetooth?: BluetoothDevice;
 }
 
 const newUnit = (side: Side): Unit => ({
@@ -29,6 +30,7 @@ export const app = {
   selected: null as { side: Side; ctl: number } | null,
   tab: 'device' as Tab,
   busy: '',
+  connectingBluetooth: false,
   error: '',
   flash: new Map<string, number>(),   // "side:ctl" -> time it was touched (IDENTIFY)
 };
@@ -81,18 +83,25 @@ export async function run(label: string, fn: () => Promise<void>) {
 
 const ctlBase = (kind: 'pad' | 'button' | 'knob', u: Unit) => (kind === 'pad' ? u.layer * 16 : kind === 'button' ? CTL_BUTTON0 : CTL_KNOB0);
 
-// a connected device goes to the slot of its side; if that one is taken, to the other
+export function sideOccupied(side: Side) {
+  const current = app.units[side];
+  return !!current.dev?.connected && !current.sim;
+}
+
+export function sideConflict(side: Side) {
+  return side === Side.RIGHT ? 'The right side already has a controller' : 'The left side already has a controller';
+}
+
 export async function attach(dev: Device, sim: SimDevice | null) {
   const hello = await dev.hello();
+  const side = hello.side;
+  if (sideOccupied(side)) throw new Error(sideConflict(side));
   const profiles: Profile[] = [];
   for (let i = 0; i < PROFILES; i++) profiles.push(await dev.getProfile(i));
-  let side = hello.side;
-  if (app.units[side].dev && !app.units[1 - side].dev) {
-    side = (1 - side) as Side;
-    app.error = `Both units are set to ${hello.side === Side.LEFT ? 'LEFT' : 'RIGHT'}: change the side of one of them (DEVICE).`;
-  }
+  if (!dev.connected) throw new DeviceDisconnected();
+  if (sideOccupied(side)) throw new Error(sideConflict(side));
   const u = app.units[side];
-  u.dev?.close();
+  if (u.dev) detach(u);
   u.dev = dev;
   u.sim = sim;
   u.hello = hello;
@@ -101,7 +110,18 @@ export async function attach(dev: Device, sim: SimDevice | null) {
   u.layer = hello.layer;
   u.unsaved = false;
   u.identify = false;
+  u.reconnectBluetooth = undefined;
+  const bluetoothId = dev.link.bluetoothDevice?.id;
+  if (bluetoothId) {
+    for (const slot of app.units) {
+      if (slot.reconnectBluetooth?.id === bluetoothId) slot.reconnectBluetooth = undefined;
+    }
+  }
   app.cur = side;
+  dev.onDisconnect = () => {
+    const current = app.units.find(unit => unit.dev === dev);
+    if (current) detach(current, dev.link.bluetoothDevice);
+  };
   dev.listeners.add((e) => {
     const u = app.units.find((unit) => unit.dev === dev);
     if (!u) return;
@@ -127,14 +147,26 @@ export async function attach(dev: Device, sim: SimDevice | null) {
   });
 }
 
-export function detach(u: Unit) {
-  u.dev?.close();
+export function detach(u: Unit, reconnectBluetooth?: BluetoothDevice) {
+  const dev = u.dev;
   u.dev = null;
   u.sim = null;
   u.hello = null;
   u.unsaved = false;
   u.identify = false;
+  u.reconnectBluetooth = reconnectBluetooth;
+  clearTimeout(pushTimers[u.side]);
+  for (const key of app.flash.keys()) {
+    if (key.startsWith(`${u.side}:`)) app.flash.delete(key);
+  }
+  dev?.close();
   changed();
+}
+
+/** Settings and factory OTA share Chrome's GATT server for the same controller. */
+export function releaseBluetoothSettings(id: string) {
+  const current = app.units.find(unit => unit.dev?.link.bluetoothDevice?.id === id);
+  if (current) detach(current);
 }
 
 // the device was switched to the other side: the slots trade places

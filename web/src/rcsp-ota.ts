@@ -1,4 +1,5 @@
 import { connectRcsp } from './rcsp-gatt'
+import { chooseBluetoothDevice } from './device'
 import { withBleDeadline } from './ble-deadline'
 import { advertisedLoader, loaderAdvertisement, sameController, type LoaderIdentity } from './rcsp-loader'
 import { readStock005 } from './stock-image'
@@ -187,11 +188,11 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
             selecting = true
             try {
               const filter = unfiltered ? undefined : advertisement
-              const selected = await navigator.bluetooth.requestDevice(filter ? {
+              const selected = await chooseBluetoothDevice(filter ? {
                 filters: [{ manufacturerData: [filter] }],
                 optionalServices: [0xae00],
               } : { acceptAllDevices: true, optionalServices: [0xae00] })
-              if (!active) return
+              if (!selected || !active) return
               await resume(selected, !!filter)
             } finally {
               selecting = false

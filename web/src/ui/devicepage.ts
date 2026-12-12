@@ -1,13 +1,13 @@
 import { t } from '../i18n';
 // DEVICE: connect the pads (Web MIDI) or virtual ones, each unit's side and MIDI OUT, firmware.
-import { Device, DeviceError, type PortPair, bluetoothLink, bluetoothSupported, midiLink, midiPorts, midiSupported, usbSupported } from '../device';
+import { Device, DeviceError, type PortPair, bluetoothLink, bluetoothSupported, chooseSettingsDevice, midiLink, midiPorts, midiSupported, usbSupported } from '../device';
 import { DfuDevice } from '../dfu';
 import { PROFILES, Side, THRU_MODES } from '../protocol';
 import { SimDevice } from '../sim';
-import { Unit, app, attach, changed, detach, run, swapSides } from '../state';
+import { Unit, app, attach, changed, detach, run, sideConflict, sideOccupied, swapSides } from '../state';
 import { field, h, pickFile, segmented, toggle } from './dom';
 import { installSection } from './install';
-import { factoryInstallSection } from './factory-install';
+import { factoryInstallSection, factoryBluetoothBusy } from './factory-install';
 
 const ui = {
   ports: [] as PortPair[],
@@ -24,16 +24,40 @@ async function scan() {
 }
 
 async function connect(inputId: string) {
-  const pair = (await midiPorts()).find((p) => p.input.id === inputId);
-  if (!pair) throw new Error('the port is gone');
+  const pair = ui.ports.find((p) => p.input.id === inputId);
+  if (!pair || pair.input.state === 'disconnected' || pair.output.state === 'disconnected')
+    throw new Error('the port is gone');
   const dev = new Device(midiLink(pair));
   try {
     await attach(dev, null);
   } catch (e) {
     dev.close();
-    if (e instanceof DeviceError && e.message.startsWith('the pad has')) throw e;
+    if (!(e instanceof DeviceError) || e.message !== 'no answer from the device') throw e;
     throw new Error(`${pair.name} does not answer: it probably runs the stock firmware. Install the JAMboPAD firmware first (FIRST INSTALL below).`);
   }
+}
+
+function connectBluetooth(previous?: BluetoothDevice) {
+  if (factoryBluetoothBusy() || app.busy || app.connectingBluetooth) return;
+  app.connectingBluetooth = true;
+  void run('bluetooth', async () => {
+    try {
+      const selected = previous ?? await chooseSettingsDevice();
+      if (!selected || app.units.some(u => u.dev?.connected && u.dev.link.bluetoothDevice?.id === selected.id)) return;
+      const dev = new Device(await bluetoothLink(selected));
+      try {
+        await attach(dev, null);
+      } catch (error) {
+        dev.close();
+        if (error instanceof DeviceError && error.message === 'no answer from the device') {
+          throw new DeviceError(t('JAMboPAD did not answer over Bluetooth. For factory firmware 0.8.0, use FIND PADS over USB-C or update to 0.8.1.'));
+        }
+        throw error;
+      }
+    } finally {
+      app.connectingBluetooth = false;
+    }
+  });
 }
 
 async function bundledFirmware(): Promise<Uint8Array> {
@@ -75,8 +99,12 @@ function support(): HTMLElement | null {
 
 function unitCard(u: Unit): HTMLElement {
   const name = u.side === Side.LEFT ? 'LEFT UNIT' : 'RIGHT UNIT';
-  if (!u.dev || !u.hello) {
-    return h('section', { class: 'card' }, h('h2', {}, name), h('p', { class: 'hint' }, 'Not connected. Its profiles can still be edited and exported (PROFILES).'));
+  if (!u.dev?.connected || !u.hello) {
+    const previous = u.reconnectBluetooth;
+    return h('section', { class: 'card' }, h('h2', {}, name),
+      h('p', { class: 'hint' }, 'Not connected. Its profiles can still be edited and exported (PROFILES).'),
+      previous ? h('button', { disabled: factoryBluetoothBusy() || !!app.busy || app.connectingBluetooth,
+        onclick: () => connectBluetooth(previous) }, 'RECONNECT BLUETOOTH') : null);
   }
   const hello = u.hello;
   return h('section', { class: 'card' },
@@ -84,9 +112,15 @@ function unitCard(u: Unit): HTMLElement {
     h('p', {}, `${u.dev.link.name} · firmware ${hello.fw} · profile ${hello.active + 1} active`),
     field('SIDE', segmented(['RIGHT', 'LEFT'], hello.side, (v) => run('side', async () => {
       if (v === hello.side) return;
-      await u.dev!.setSide(v as Side);
+      if (sideOccupied(v as Side)) throw new Error(sideConflict(v as Side));
+      const dev = u.dev;
+      if (!dev) return;
+      await dev.setSide(v as Side);
+      if (u.dev !== dev) return;
       hello.side = v as Side;
       if (u.sim) u.sim.side = v as Side;
+      const destination = app.units[v as Side];
+      if (destination.sim || destination.reconnectBluetooth) detach(destination);
       swapSides(u);
       const moved = app.units[v as Side];
       if (confirm(t('Load the JAMbo layout for this side into all 4 profiles of this unit? (Its profiles are replaced.)'))) {
@@ -99,7 +133,7 @@ function unitCard(u: Unit): HTMLElement {
       }
     })), 'LEFT: turned by 180°, to the left of the other unit'),
     toggle('BLUETOOTH', !!hello.ble, (v) => {
-      if (!v && u.dev!.link.name.startsWith('JAMboPAD') && !confirm(t('This connection is Bluetooth: switching it off disconnects. Go on?'))) return;
+      if (!v && u.dev!.link.bluetoothDevice && !confirm(t('This connection is Bluetooth: switching it off disconnects. Go on?'))) return;
       run('bluetooth', async () => {
         await u.dev!.setBluetooth(v);
         hello.ble = v ? 1 : 0;
@@ -127,28 +161,17 @@ function unitCard(u: Unit): HTMLElement {
 
 export function devicePage(): HTMLElement {
   const used = new Set(app.units.map((u) => u.dev?.link.midiInputId));
-  const free = ui.ports.filter((p) => !used.has(p.input.id));
+  const free = ui.ports.filter((p) => !used.has(p.input.id) && p.input.state !== 'disconnected' && p.output.state !== 'disconnected');
   const connection = h('section', { class: 'card' },
     h('h2', {}, 'CONNECT'),
     h('div', { class: 'row' },
-      h('button', { disabled: !midiSupported(), onclick: () => run('scan', scan) }, 'FIND PADS'),
+      h('button', { disabled: !midiSupported() || !!app.busy, onclick: () => { if (!app.busy) void run('scan', scan); } }, 'FIND PADS'),
       h('button', {
-        disabled: !bluetoothSupported(),
-        onclick: () => run('bluetooth', async () => {
-          const link = await bluetoothLink();
-          const dev = new Device(link);
-          try {
-            await attach(dev, null);
-          } catch (e) {
-            dev.close();
-            if (e instanceof DeviceError && e.message === 'no answer from the device') {
-              throw new DeviceError(t('JAMboPAD did not answer over Bluetooth. For factory firmware 0.8.0, use FIND PADS over USB-C or update to 0.8.1.'));
-            }
-            throw e;
-          }
-        }),
+        disabled: !bluetoothSupported() || factoryBluetoothBusy() || !!app.busy || app.connectingBluetooth,
+        onclick: () => connectBluetooth(),
       }, 'BLUETOOTH'),
       h('button', {
+        disabled: !!app.busy,
         onclick: () => run('virtual', async () => {
           for (const side of [Side.LEFT, Side.RIGHT]) {
             if (app.units[side].dev) continue;
@@ -160,7 +183,8 @@ export function devicePage(): HTMLElement {
     ),
     h('p', { class: 'hint' }, 'FIND PADS: USB cable (both pads at once: a USB-C hub with power). BLUETOOTH: settings without a cable.'),
     ui.scanned && !free.length ? h('p', { class: 'hint' }, 'No other MIDI devices. Plug a pad in and tap FIND PADS again.') : null,
-    ...free.map((p) => h('button', { class: 'port', onclick: () => run('connect', () => connect(p.input.id)) }, p.name)),
+    ...free.map((p) => h('button', { class: 'port', disabled: !!app.busy,
+      onclick: () => { if (!app.busy) void run('connect', () => connect(p.input.id)); } }, p.name)),
   );
 
   const legacy = h('div', {},

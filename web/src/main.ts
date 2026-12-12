@@ -18,7 +18,7 @@ function setTab(t: Tab) {
 }
 
 function header(): HTMLElement {
-  const status = app.units.slice().reverse().map((u) => `${u.side ? 'L' : 'R'}: ${u.dev ? `P${u.editing + 1} “${u.profiles[u.editing].name}”` : 'offline'}`).join(' · ');
+  const status = app.units.slice().reverse().map((u) => `${u.side ? 'L' : 'R'}: ${u.dev?.connected ? `P${u.editing + 1} “${u.profiles[u.editing].name}”` : 'offline'}`).join(' · ');
   const unsaved = anyUnsaved();
   return h('header', {},
     h('div', { class: 'brand' }, 'JAMboPAD'),
