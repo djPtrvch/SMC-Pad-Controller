@@ -303,7 +303,19 @@ async function flash(selected: BluetoothDevice, image: Uint8Array, expected: str
     status = t('Checking controller and firmware compatibility')
     changed()
     log('Reading controller firmware version before OTA')
-    if (await factoryVersion(selected, version !== 'SMC-PAD_005', true, usbVersionReply) !== version)
+    // Android Chrome can deliver the previous settings disconnect after a new
+    // GATT connection has already started. Retry only the read-only version probe,
+    // never the firmware transfer.
+    let detected: string
+    try {
+      detected = await factoryVersion(selected, version !== 'SMC-PAD_005', true, usbVersionReply)
+    } catch (error) {
+      if (!(error instanceof Error) || !/GATT Server is disconnected|Controller disconnected|GATT operation failed/i.test(error.message)) throw error
+      log('Settings GATT handoff interrupted; reconnecting for version check')
+      await new Promise(resolve => setTimeout(resolve, 750))
+      detected = await factoryVersion(selected, version !== 'SMC-PAD_005', true, usbVersionReply)
+    }
+    if (detected !== version)
       throw new Error(t('Controller firmware changed. Connect it again.'))
     log(`Controller confirmed ${version}`)
     status = t('Transferring firmware')
