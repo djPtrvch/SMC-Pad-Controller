@@ -80,7 +80,6 @@ void Engine::applyActive() {
     curLayer = p.startLayer;
     resetKnobs();
     applyKeys();
-    ledDirty = true;
 }
 
 static bool sameBinding(const Control &a, const Control &b) {
@@ -375,11 +374,12 @@ void Engine::knobEvent(int knob, int delta) {
 // ------------------------------------------------------------------ MIDI out
 
 void Engine::controlPress(int ctl, uint8_t value) {
-    const Control &x = prof[dev.active].ctl[ctl];
+    const Profile &p = prof[dev.active];
+    const Control &x = p.ctl[ctl];
     if (x.type == MSG_OFF || x.type == MSG_ACTION) return;
     if (x.mode == MODE_TOGGLE) {
         toggled[ctl] = !toggled[ctl];
-        hostVal[ctl] = 0;
+        if (p.ledMode == LED_BOTH) hostVal[ctl] = 0;
         sendMessage(ctl, toggled[ctl], value);
     } else {
         sendMessage(ctl, true, value);
@@ -388,7 +388,7 @@ void Engine::controlPress(int ctl, uint8_t value) {
 
 void Engine::controlRelease(int ctl) {
     const Control &x = prof[dev.active].ctl[ctl];
-    if (x.type == MSG_OFF || x.type == MSG_ACTION || x.mode == MODE_TOGGLE) return;
+    if (x.mode == MODE_TOGGLE) return;
     sendMessage(ctl, false, 0);
 }
 

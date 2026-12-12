@@ -295,6 +295,17 @@ static void testLiveProfileAndMidiState() {
     e.buttonEvent(button, false, ++now);
     CHECK(hal.last() == std::vector<uint8_t>({0xb5, 27, 0}));
 
+    p.ledMode = LED_HOST;
+    setProfile(e, 0, p);
+    feed(e, {0xb5, 27, 127}, Engine::PORT_BLE_MIDI);
+    e.buttonEvent(button, true, ++now);
+    e.tick(now);
+    CHECK(hal.last() == std::vector<uint8_t>({0xb5, 27, 0}));
+    CHECK(hal.led[button]);
+    feed(e, {0xb5, 27, 0}, Engine::PORT_BLE_MIDI);
+    e.tick(++now);
+    CHECK(!hal.led[button]);
+
     feed(e, sysex(CMD_SELECT, {1}));
     CHECK(e.device().active == 1 && e.layer() == e.activeProfile().startLayer);
     feed(e, sysex(CMD_SET_SIDE, {SIDE_LEFT}));
