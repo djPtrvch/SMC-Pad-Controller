@@ -77,6 +77,45 @@ def main():
                    "            adv_config_set();\n            link_encrypted")
     text = replace(text, "    ble_module_enable((u8)en);",
                    "    if (en && !con_handle) adv_config_set();\n    ble_module_enable((u8)en);")
+    text = replace(text, "static void enable_in_app_core(int en)", r"""static u8 peer[7], blocked_peer[7], handoff;
+static u16 handoff_timer;
+static void finish_handoff(void *unused)
+{
+    handoff = 0;
+    handoff_timer = 0;
+}
+static void switch_peer_in_app_core(void)
+{
+    if (!handoff || !con_handle) {
+        handoff = 0;
+        return;
+    }
+    if (handoff_timer) sys_timeout_del(handoff_timer);
+    memcpy(blocked_peer, peer, sizeof peer);
+    handoff = 1;
+    handoff_timer = sys_timeout_add(NULL, finish_handoff, 15000);
+    ble_comm_disconnect(con_handle);
+}
+void ble_smcpad_switch_peer(void)
+{
+    int msg[2] = {(int)switch_peer_in_app_core, 0};
+    if (!con_handle) return;
+    handoff = 1;
+    if (os_taskq_post_type("app_core", Q_CALLBACK, 2, msg)) handoff = 0;
+}
+u8 ble_smcpad_handoff_pending(void) { return handoff; }
+static void enable_in_app_core(int en)""")
+    text = replace(text, "        con_handle = little_endian_read_16(packet, 0);", r"""        con_handle = little_endian_read_16(packet, 0);
+        // JieLi supplies the HCI LE Connection Complete event, with type and address at bytes 7–13.
+        memcpy(peer, ext_param + 7, sizeof peer);
+        if (handoff) {
+            if (!memcmp(peer, blocked_peer, sizeof peer)) {
+                ble_comm_disconnect(con_handle);
+                break;
+            }
+            if (handoff_timer) sys_timeout_del(handoff_timer);
+            finish_handoff(NULL);
+        }""")
     ble.write_text(text)
 
     usb = args.sdk / "apps/common/device/usb/device/usb_midi.c"

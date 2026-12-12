@@ -8,7 +8,7 @@ Implementations: firmware/JamboPad/jp_engine.cpp, web/src/protocol.ts.
 
 | cmd | name | data | reply data |
 |---|---|---|---|
-| 01 | HELLO | — | status, fw major, minor, patch, format version, side, active profile, profile count, MIDI OUT thru, controls to MIDI OUT, layer, Bluetooth on, optional side confirmed (factory 0.8.4+), optional legacy pad lighting enabled, inactive level, active level (factory 0.8.5+), optional individual pad lighting supported (1, factory 0.8.6+) |
+| 01 | HELLO | — | status, fw major, minor, patch, format version, side, active profile, profile count, MIDI OUT thru, controls to MIDI OUT, layer, Bluetooth on, optional side confirmed (factory 0.8.4+) |
 | 02 | GET_PROFILE | p | status, p, profile (packed, 1782 bytes) |
 | 03 | SET_PROFILE | p, profile (packed) | status, p — applied at once if p is active; kept in RAM until SAVE |
 | 04 | SAVE | — | status — writes the device settings and changed profiles to flash |
@@ -24,7 +24,6 @@ Implementations: firmware/JamboPad/jp_engine.cpp, web/src/protocol.ts.
 | 0E | SET_LAYER | bank 0–9 | status — the pads show this layer (not OFF layers) |
 | 0F | SET_BLUETOOTH | 0/1 | status (sent before switching: off drops a Bluetooth connection) — saved |
 | 11 | DIN_OUT | MIDI bytes, packed (see Packing) | none — firmware 0.7.0 and later; see MIDI OUT |
-| 12 | SET_PAD_LIGHTS | enabled 0/1, inactive level, active level (1–127 with inactive below active) | status — saved and applied at once, factory 0.8.5+ |
 
 ## Events (device → host)
 
@@ -69,7 +68,7 @@ Implementations: firmware/JamboPad/jp_engine.cpp, web/src/protocol.ts.
 | 1555 | 4 | KEYS: root 0–11, scale (index, list below), octave 0–7, follow the app 0/1 |
 
 Control (8 bytes): type (0 OFF, 1 NOTE, 2 CC, 3 PC, 4 ACTION — buttons only; knobs — OFF or CC), channel 0–15, number, mode, a, b, c, d.
-- pad: mode 0 MOMENTARY / 1 TOGGLE; a idle colour, b pressed colour, c host colour (palette 0–15). In the first 16 controls, d sets two-level lighting for that physical pad across all banks (factory 0.8.6+). Values are 0 inherit legacy device mode, 1 off, 2 on.
+- pad: mode 0 MOMENTARY / 1 TOGGLE; a idle colour, b pressed colour, c host colour (palette 0–15).
 - button: mode 0 MOMENTARY / 1 TOGGLE; ACTION: number 0 PAD BANK (a = bank 0–9), 1 OCTAVE UP, 2 OCTAVE DOWN (KEYS), 4 BLUETOOTH (on / off; lit while on), 5 PROFILE (a = profile 0–3, all the settings), 6 SCALE (held: the 11 lowest pads, from the bottom-left as the unit sits, are the scales in the list order below; a tap picks one, event 67), 3 KEY NOTE (held: the three lower rows of pads are C … B as the unit sits, from the bottom-left; a tap picks the key note, event 65).
 - knob: mode 0 ABSOLUTE, 1 RELATIVE OFFSET 64, 2 RELATIVE 2'S COMPLEMENT, 3 RELATIVE SIGNED BIT; a min, b max (a > b — inverted), c speed (steps per detent, 1–16).
 
@@ -92,8 +91,6 @@ Aftertouch: (raw · gain/100 − threshold) · 127 / (full − threshold), 0..12
 
 format version, side, active profile, MIDI OUT thru, controls to MIDI OUT, Bluetooth flags. Bit 0 is Bluetooth on (1 by default), bit 1 records an explicit side selection (factory 0.8.4+). Profiles — store keys 31–34.
 
-Factory 0.8.5+ uses store key 35 for the three pad lighting bytes. A missing record defaults to disabled, inactive level 24, active level 127.
-
 ## Geometry
 
 Physical numbering (open-smc-pad, matches the photo of the unit): knobs on the left (1–8 = 0–7, row by row from the bottom), pads 0 = bottom-left, rows upwards, buttons in a column on the right edge, top to bottom: BT, PAD BANK, KNOB BANK, ◀, ▶, PLAY, PAUSE, REC, SHIFT, NOTE REPEAT. LEFT = the unit turned by 180°. Check on the device with IDENTIFY.
@@ -112,3 +109,30 @@ Named JAMboPAD L / JAMboPAD R (by side). BLE-MIDI (standard service 03B80E5A-…
 - the same SysEx as over USB, as plain bytes in pieces of up to 20 bytes both ways (fits any ATT MTU).
 
 Firmware is written over USB only (the bootloader is USB DFU).
+
+## Состояние JAMbo для специальных режимов, 0.8.6
+
+Для USB MIDI и BLE MIDI используется заголовок `F0 7D 4A 50` и окончание
+`F7`. Все поля внутри сообщения семибитные.
+
+| Команда | Направление | Данные |
+| --- | --- | --- |
+| `13` | JAMbo → JAMboPAD | `tracks selection mute0 mute1 mute2 playhead length step0 step1 step2` |
+| `68` | JAMboPAD → JAMbo | Абсолютная октава 0–7 |
+| `69` | JAMboPAD → JAMbo | Новая длина секвенции, 1–16 |
+
+`13` передаёт один согласованный снимок видимой страницы секвенсора и
+дорожек текущего проекта. `tracks` — количество доступных дорожек в порядке
+отображения, до 16. `selection` — индекс выбранной дорожки с нуля, либо 127.
+`length` — число шагов на текущей странице в пределах длины секвенции, 0–16.
+`playhead` — индекс шага на текущей странице с нуля, либо 127 при остановке
+или воспроизведении другой страницы. Маски Mute и включённых шагов
+передаются частями по 7, 7 и 2 бита, младшая часть первой. Нулевой бит
+соответствует первому пэду. Снимок применяется целиком, без ответа.
+
+Формат профиля 3 и его длина сохранены. Цвета пэдов 0–15 сохраняют прежнюю
+яркость для соответствующего состояния, 17–31 задают тусклый цвет, 33–47 —
+яркий. Индексы с нулевым младшим полубайтом полностью выключают цвет.
+У действия Bank байт `d = 1` отмечает сохранённый выбор Momentary/Toggle.
+Старые назначения Bank с `d = 0` читаются как Toggle, поскольку 0.8.5
+переключала банк с фиксацией. Каналы и CC из сохранённых профилей не меняются.

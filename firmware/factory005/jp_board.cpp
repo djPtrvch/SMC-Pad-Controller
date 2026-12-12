@@ -22,6 +22,9 @@ int syscfg_write(uint16_t, void *, uint16_t);
 int ble_smcpad_set_enabled(uint8_t);
 uint8_t ble_smcpad_enabled(void);
 uint32_t ble_smcpad_connected(void);
+void ble_smcpad_switch_peer(void);
+uint8_t ble_smcpad_handoff_pending(void);
+void smcpad_hw_rgb_brightness(uint8_t);
 }
 
 namespace {
@@ -39,8 +42,19 @@ public:
     bool dirty = false;
     void midiOut(const uint8_t *m, int n) override { jp_send_midi(m, n); }
     void dinOut(const uint8_t *m, int n) override { smcpad_hw_trs_write(m, n); }
-    void padRgb(int p, uint32_t rgb) override { smcpad_hw_rgb_set(p, rgb); }
-    void padShow() override { dirty = !smcpad_hw_rgb_show(); }
+    unsigned rgbLoad = 0;
+    void padRgb(int p, uint32_t rgb) override {
+        if (p == 0) rgbLoad = 0;
+        rgbLoad += (rgb >> 16) + ((rgb >> 8) & 255) + (rgb & 255);
+        smcpad_hw_rgb_set(p, rgb);
+    }
+    void padShow() override {
+        // Increase peak intensity while staying within the old all-white power budget.
+        const unsigned budget = 16 * 3 * 255 * 65;
+        const unsigned scale = rgbLoad <= budget / 192 ? 192 : budget / rgbLoad;
+        smcpad_hw_rgb_brightness(scale - 1);
+        dirty = !smcpad_hw_rgb_show();
+    }
     void buttonLed(int b, bool on) override {
         if (b == factory005::BluetoothButton) return;
         const uint16_t mask = 1u << b;
@@ -101,10 +115,22 @@ extern "C" void jp_buttons(uint16_t mask, uint32_t now) {
         uint8_t frame[16];
         smcpad_hw_km_frame(frame);
         // PC1 is the active-low key row. Reading the raw matrix avoids debouncing twice.
-        if (bluetoothPanel.toggleRequested(!(frame[factory005::BluetoothMatrixStep] & (1u << 1))))
+        const auto action = bluetoothPanel.sample(!(frame[factory005::BluetoothMatrixStep] & (1u << 1)));
+        if (action == factory005::BluetoothPanel::Toggle) {
+            bluetoothPanel.stopDiscovery();
             engine->setBluetooth(!ble_smcpad_enabled());
+        } else if (action == factory005::BluetoothPanel::SwitchPeer) {
+            engine->setBluetooth(true);
+            ble_smcpad_switch_peer();
+            bluetoothPanel.discover(now);
+        }
     }
-    board->setBluetoothLed(bluetoothPanel.ledOn(ble_smcpad_enabled(), ble_smcpad_connected(), now));
+    board->setBluetoothLed(bluetoothPanel.ledOn(ble_smcpad_enabled(),
+        ble_smcpad_connected() && !ble_smcpad_handoff_pending(), now));
+}
+extern "C" void jp_ble_reset(void) {
+    engine->midiReset(jp::Engine::PORT_BLE_MIDI);
+    engine->midiReset(jp::Engine::PORT_BLE_CFG);
 }
 extern "C" void jp_input(int port, const uint8_t *data, unsigned len) {
     for (unsigned i = 0; i < len; ++i)

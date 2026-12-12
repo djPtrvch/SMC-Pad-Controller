@@ -115,6 +115,32 @@ it('hands the verified new Bluetooth identity to the existing OTA session', asyn
   expect(progress).toHaveBeenCalledWith(0, true)
 })
 
+it('reconnects a permitted loader without opening the picker', async () => {
+  const loader = { id: 'loader-device', name: 'SMC Pad' }
+  const requestDevice = vi.fn()
+  vi.stubGlobal('navigator', { bluetooth: { requestDevice, getDevices: async () => [loader] } })
+  const choose = vi.fn()
+  await transferUfw(controller, Uint8Array.of(10, 20, 30, 40), vi.fn(), vi.fn(), choose)
+  expect(requestDevice).not.toHaveBeenCalled()
+  expect(mocks.connections).toEqual([controller, loader])
+  expect(mocks.resumed).toEqual(['loader-device'])
+  expect(choose.mock.calls.every(([select]) => select === null)).toBe(true)
+})
+
+it('offers the full picker after rejecting an authorized loader with a different identity', async () => {
+  const wrong = { id: 'another-device', name: 'SMC Pad' }
+  const loader = { id: 'loader-device' }
+  const requestDevice = vi.fn(async () => loader)
+  vi.stubGlobal('navigator', { bluetooth: { requestDevice, getDevices: async () => [wrong] } })
+  const { transfer, ready } = startWithChooser()
+  expect(mocks.resumed).toEqual([])
+  await (await ready)()
+  await transfer
+  expect(requestDevice).toHaveBeenCalledWith({ acceptAllDevices: true, optionalServices: [0xae00] })
+  expect(mocks.connections).toEqual([controller, wrong, loader])
+  expect(mocks.resumed).toEqual(['loader-device'])
+})
+
 it('rejects a different controller or application and keeps the same transfer available', async () => {
   const requestDevice = vi.fn()
     .mockResolvedValueOnce({ id: 'another-device' })
@@ -200,7 +226,7 @@ it('opens the same chooser again after a failed GATT connection', async () => {
   vi.stubGlobal('navigator', { bluetooth: { requestDevice, getDevices } })
   const { transfer, ready } = startWithChooser()
   const choose = await ready
-  expect(getDevices).not.toHaveBeenCalled()
+  expect(getDevices).toHaveBeenCalledOnce()
   await expect(choose()).rejects.toThrow('disconnected')
   expect(await choose()).toBe(true)
   await transfer

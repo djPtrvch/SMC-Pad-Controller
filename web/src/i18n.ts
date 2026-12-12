@@ -20,6 +20,13 @@ export function setLang(l: Lang) {
 }
 
 const RU: Record<string, string> = {
+  ADVANCED: 'ДОПОЛНИТЕЛЬНО', Dim: 'Тусклый', Bright: 'Яркий',
+  KEYBOARD: 'КЛАВИАТУРА', SEQUENCER: 'СЕКВЕНСОР', MUTE: 'МЬЮТ', TRACKS: 'ДОРОЖКИ',
+  'No color': 'Без цвета',
+  'Choose an action': 'Выберите действие',
+  'Waiting for the Bluetooth loader': 'Ожидание Bluetooth-загрузчика',
+  'Hold Bluetooth for one second to turn it on or off, or for three seconds to switch devices.':
+    'Удерживайте Bluetooth одну секунду для включения или выключения и три секунды для смены устройства.',
   'CONNECT USB': 'ПОДКЛЮЧИТЬ ПО USB',
   'CONNECT BLUETOOTH': 'ПОДКЛЮЧИТЬ ПО BLUETOOTH',
   'Not connected': 'Не подключён',
@@ -40,9 +47,6 @@ const RU: Record<string, string> = {
   'Expected Bluetooth loader name: SMC Pad': 'Ожидаемое имя Bluetooth-загрузчика — SMC Pad',
   'Choose the controller side': 'Выберите сторону контроллера',
   'CHANGE SIDE': 'ИЗМЕНИТЬ СТОРОНУ',
-  'Two-level pad lighting': 'Двухуровневая подсветка',
-  'Inactive pad brightness': 'Яркость неактивных пэдов',
-  'Active pad brightness': 'Яркость активных пэдов',
   'Choose the factory loader to continue': 'Выберите заводской загрузчик для продолжения',
   'CHECK FACTORY LOADER (READ ONLY)': 'ПРОВЕРИТЬ ЗАВОДСКОЙ ЗАГРУЗЧИК БЕЗ ЗАПИСИ',
   'RESTORE FACTORY FIRMWARE': 'ВОССТАНОВИТЬ ЗАВОДСКУЮ ПРОШИВКУ',
@@ -194,7 +198,6 @@ const RU: Record<string, string> = {
   'min > max: inverted': 'мин > макс — наоборот', 'steps per click': 'шагов на щелчок',
   ABSOLUTE: 'АБСОЛЮТНЫЙ', 'REL OFFSET 64': 'ОТНОС. OFFSET 64', "REL 2'S COMPL.": 'ОТНОС. 2’S COMPL.', 'REL SIGNED BIT': 'ОТНОС. SIGNED BIT',
   'IDLE COLOR': 'ЦВЕТ В ПОКОЕ', 'PRESSED COLOR': 'ЦВЕТ ПРИ НАЖАТИИ', 'HOST COLOR': 'ЦВЕТ ОТ ПРИЛОЖЕНИЯ', 'when the app lights it': 'когда его зажигает приложение',
-  'APPLY TO BANK': 'НА ВЕСЬ БАНК', 'COLOR AS ITS BUTTON': 'ЦВЕТ КАК У КНОПКИ', 'the bank takes the colour of the button that opens it': 'банк берёт цвет кнопки, которая его открывает', 'no button opens this bank yet': 'этот банк пока не открывает ни одна кнопка', off: 'выкл', 'NUMBER PADS FROM HERE': 'НУМЕРОВАТЬ ОТСЮДА',
   BANK: 'БАНК', 'PAD BANK': 'БАНК ПЭДОВ', 'OCTAVE UP': 'ОКТАВА ВВЕРХ', 'OCTAVE DOWN': 'ОКТАВА ВНИЗ', 'KEY NOTE (HOLD)': 'ТОНИКА (УДЕРЖАНИЕ)', 'PROFILE (ALL SETTINGS)': 'ПРОФИЛЬ (ВСЕ НАСТРОЙКИ)', 'SCALE (HOLD)': 'ГАММА (УДЕРЖАНИЕ)', PROFILE: 'ПРОФИЛЬ',
   'the pads switch to this bank; its pads are set up below': 'пэды переключаются на этот банк; его пэды настраиваются ниже', 'NO BUTTON': 'НЕТ КНОПКИ',
   'Hold the button: the three lower rows of pads are C … B, the key note is lit; tap a pad to pick it. The pad tells the app.':
@@ -213,7 +216,6 @@ const RU: Record<string, string> = {
   'ROW STEP': 'ШАГ РЯДА', 'scale degrees per row': 'ступеней гаммы на ряд', 'semitones per row (4 = MPC, 5 = fourths)': 'полутонов на ряд (4 — как MPC, 5 — кварты)',
   'ROOT COLOR': 'ЦВЕТ ТОНИКИ', 'SCALE COLOR': 'ЦВЕТ ГАММЫ', 'OUT OF SCALE': 'ВНЕ ГАММЫ', SCALE: 'ГАММА',
   'FOLLOW JAMbo': 'КАК В JAMbo', 'the app sends its scale, key note and octave': 'приложение присылает гамму, тонику и октаву',
-  'KEY NOTE': 'ТОНИКА', OCTAVE: 'ОКТАВА', 'SEND THIS SCALE TO THE PAD': 'ОТПРАВИТЬ ГАММУ В ПЭД',
   LOCAL: 'В ПЭДЕ', HOST: 'ОТ ПРИЛОЖЕНИЯ',
   // palette
   WHITE: 'БЕЛЫЙ', RED: 'КРАСНЫЙ', 'ORANGE-RED': 'КРАСНО-ОРАНЖЕВЫЙ', ORANGE: 'ОРАНЖЕВЫЙ', YELLOW: 'ЖЁЛТЫЙ', LIME: 'САЛАТОВЫЙ',

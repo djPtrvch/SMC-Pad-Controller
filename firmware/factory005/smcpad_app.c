@@ -7,6 +7,7 @@
 #include "ble_smcpad.h"
 
 extern void jp_start(u32), jp_tick(u32), jp_pad(int, u16, u32);
+extern void jp_ble_reset(void);
 extern void jp_knob(int, int), jp_buttons(u16, u32), jp_input(int, const u8 *, unsigned);
 static OS_SEM wake;
 static struct ble_midi_dec decoder;
@@ -33,7 +34,14 @@ void jp_send_midi(const u8 *m, int n) {
     usb_midi_send_msg(1, m, n);
     if (*m == 0xf0) {
         ble_smcpad_sinco_reply(m, n);
-    } else if (ble_smcpad_midi_ready()) {
+        if (m[4] != 0x65 && m[4] != 0x67 && m[4] != 0x68 && m[4] != 0x69) return;
+    }
+    if (ble_smcpad_midi_ready()) {
+        // Keep these short JAMbo events in a single packet, including the F7 timestamp.
+        if (*m == 0xf0 && encoder.len + n + 3 > encoder.max) {
+            flush_midi();
+            if (encoder.len + n + 3 > encoder.max) return;
+        }
         if (!ble_midi_enc_add(&encoder, smcpad_hw_ms(), m, n)) {
             flush_midi();
             ble_midi_enc_add(&encoder, smcpad_hw_ms(), m, n);
@@ -74,6 +82,7 @@ static void task(void *unused) {
         if (generation != ble_smcpad_conn_gen()) {
             generation = ble_smcpad_conn_gen();
             pending_len = 0;
+            jp_ble_reset();
             ble_midi_enc_init(&encoder, ble_smcpad_payload_max());
             ble_midi_dec_init(&decoder, ble_message, ble_sysex, NULL);
         }

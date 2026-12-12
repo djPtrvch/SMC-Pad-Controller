@@ -90,6 +90,37 @@ it('drops outstanding writes when GATT disconnects and uses fresh characteristic
   fresh.close()
 })
 
+it('reads, writes and saves a profile with legacy Web Bluetooth characteristic writes', async () => {
+  const { device, gatt } = gattHarness()
+  const virtual = new SimDevice(Side.LEFT)
+  const channel = new Characteristic()
+  let packet: number[] = []
+  const writeValue = vi.fn(async (chunk: Uint8Array) => {
+    packet.push(...chunk)
+    if (chunk.at(-1) !== 0xf7) return
+    virtual.send(Uint8Array.from(packet))
+    packet = []
+  })
+  Object.assign(channel, { writeValue, writeValueWithResponse: undefined, writeValueWithoutResponse: undefined })
+  gatt.getPrimaryService.mockResolvedValueOnce({ getCharacteristic: async () => channel })
+  virtual.onMessage = bytes => {
+    for (let i = 0; i < bytes.length; i += 20) channel.notify(bytes.slice(i, i + 20))
+  }
+  const pad = new Device(await bluetoothLink(device))
+  try {
+    expect((await pad.hello()).side).toBe(Side.LEFT)
+    const profile = await pad.getProfile(0)
+    profile.ctl[0].number = 72
+    await pad.setProfile(0, profile)
+    await pad.save()
+    expect((await pad.getProfile(0)).ctl[0].number).toBe(72)
+    expect(writeValue).toHaveBeenCalled()
+  } finally {
+    pad.close()
+    virtual.close()
+  }
+})
+
 it('fails disconnected notification setup without waiting for the GATT request to settle', async () => {
   const { device, gatt } = gattHarness()
   gatt.getPrimaryService.mockImplementationOnce(async () => ({
@@ -251,27 +282,6 @@ it('confirms 0.8.2 over the live settings subscription then hands off the same G
   expect(gatt.connect).toHaveBeenCalledOnce()
   expect(gatt.disconnect).not.toHaveBeenCalled()
   channel.close()
-})
-
-it('reads pad brightness only from firmware that reports it and writes all settings together', async () => {
-  const { device, channels } = gattHarness()
-  const pad = new Device(await bluetoothLink(device))
-  const [settings] = channels
-  const hello = [0, 0, 8, 5, FORMAT_VERSION, Side.RIGHT, 0, 4, 0, 0, 0, 1, 1]
-  settings.writeValueWithoutResponse.mockImplementationOnce(async () => settings.notify(sysex(CMD.HELLO | REPLY, hello)))
-  expect((await pad.hello()).padLights).toBeUndefined()
-  settings.writeValueWithoutResponse.mockImplementationOnce(async () =>
-    settings.notify(sysex(CMD.HELLO | REPLY, [...hello, 1, 25, 110])))
-  expect((await pad.hello()).padLights).toEqual({ enabled: true, inactive: 25, active: 110 })
-  settings.writeValueWithoutResponse.mockImplementationOnce(async () =>
-    settings.notify(sysex(CMD.HELLO | REPLY, [0, 0, 8, 6, ...hello.slice(4), 1, 25, 110, 1])))
-  expect((await pad.hello()).individualPadLights).toBe(true)
-  settings.writeValueWithoutResponse.mockImplementationOnce(async request => {
-    expect(request).toEqual(sysex(CMD.SET_PAD_LIGHTS, [0, 25, 110]))
-    settings.notify(sysex(CMD.SET_PAD_LIGHTS | REPLY, [0]))
-  })
-  await pad.setPadLights({ enabled: false, inactive: 25, active: 110 })
-  pad.close()
 })
 
 it('restores the active Identify state and routes pad events after a settings reconnect', async () => {

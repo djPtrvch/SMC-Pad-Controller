@@ -34,7 +34,7 @@ enum MsgType : uint8_t { MSG_OFF = 0, MSG_NOTE = 1, MSG_CC = 2, MSG_PC = 3, MSG_
 // number = action, a = layer. ROOT: while held, the 12 lowest pads pick the key note (C..B)
 // BLUETOOTH: Bluetooth on / off. PROFILE: a = profile (bank) 0..3.
 // SCALE: while held, the 11 lowest pads pick the scale (JAMbo's list, from the bottom-left)
-enum Action : uint8_t { ACT_LAYER = 0, ACT_OCT_UP = 1, ACT_OCT_DOWN = 2, ACT_ROOT = 3, ACT_BLUETOOTH = 4, ACT_PROFILE = 5, ACT_SCALE = 6, ACT_COUNT };
+enum Action : uint8_t { ACT_LAYER = 0, ACT_OCT_UP = 1, ACT_OCT_DOWN = 2, ACT_ROOT = 3, ACT_BLUETOOTH = 4, ACT_PROFILE = 5, ACT_SCALE = 6, ACT_KEYS, ACT_SEQ, ACT_MUTE, ACT_TRACKS, ACT_COUNT };
 enum ButtonMode : uint8_t { MODE_MOMENTARY = 0, MODE_TOGGLE = 1 };
 enum KnobMode : uint8_t { KNOB_ABS = 0, KNOB_REL64 = 1, KNOB_REL2C = 2, KNOB_RELSIGN = 3 };
 enum Curve : uint8_t {
@@ -43,14 +43,12 @@ enum Curve : uint8_t {
 };
 enum AftertouchMode : uint8_t { AT_OFF = 0, AT_CHANNEL = 1, AT_POLY = 2 };
 enum LedMode : uint8_t { LED_LOCAL = 0, LED_HOST = 1, LED_BOTH = 2 };
-enum PadLightMode : uint8_t { PAD_LIGHT_INHERIT = 0, PAD_LIGHT_OFF = 1, PAD_LIGHT_ON = 2 };
 enum LayerType : uint8_t { LAYER_OFF = 0, LAYER_CUSTOM = 1, LAYER_KEYS = 2 };
 enum KeysLayout : uint8_t { KEYS_CHROMATIC = 0, KEYS_IN_KEY = 1 };
 enum Thru : uint8_t { THRU_OFF = 0, THRU_CLOCK = 1, THRU_ALL = 2 };
 
 // One control (8 bytes on the wire). Meaning of a..d:
 //   pad     a = idle colour, b = pressed colour, c = host colour (palette 0..15)
-//           d = PadLightMode on the first 16 controls, indexed by physical pad across all banks
 //   button  type ACTION: number = Action, a = layer (ACT_LAYER)
 //   knob    a = min, b = max (min > max: inverted), c = speed (steps per detent, 1..16)
 struct Control {
@@ -154,8 +152,5 @@ int buttonAt(Side side, int slot);
 
 // ------------------------------------------------------------------ colours
 uint32_t paletteRgb(uint8_t index, uint8_t level);    // index 0..15, level 0..127 -> 0xRRGGBB
-#ifdef JAMBO_FACTORY_005
-uint32_t normalizeRgb(uint32_t color, uint8_t level);
-#endif
 
 }  // namespace jp

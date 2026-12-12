@@ -10,11 +10,11 @@ constexpr int BluetoothMatrixStep = 3;
 class BluetoothPanel {
     static constexpr uint32_t tickMs = 20;
     static constexpr uint32_t halfBlinkMs = 30 * 20;
-    enum KeyState { Idle, Pressed, Held };
     uint32_t lastSample;
     uint32_t blinkStarted;
-    KeyState state = Idle;
-    uint8_t samples = 0;
+    uint8_t held = 0, released = 0;
+    bool switched = false;
+    bool choosing = false;
 
 public:
     explicit BluetoothPanel(uint32_t now = 0) : lastSample(now), blinkStarted(now) {}
@@ -26,41 +26,34 @@ public:
         return true;
     }
 
-    // Called once per 20 ms sample of the physical matrix, as in the stock key scanner.
-    bool toggleRequested(bool down) {
-        if (!down) {
-            if (state == Idle || ++samples >= 3) {
-                state = Idle;
-                samples = 0;
+    enum Action { None, Toggle, SwitchPeer };
+
+    Action sample(bool down) {
+        if (down) {
+            released = 0;
+            if (held < 150 && ++held == 150) {
+                switched = true;
+                return SwitchPeer;
             }
-            return false;
+        } else if (held && ++released == 3) {
+            const bool toggle = held >= 44 && !switched;
+            held = released = 0;
+            switched = false;
+            return toggle ? Toggle : None;
         }
-        switch (state) {
-            case Idle:
-                if (++samples == 3) {
-                    state = Pressed;
-                    samples = 0;
-                }
-                break;
-            case Pressed:
-                if (++samples == 41) {
-                    state = Held;
-                    samples = 0;
-                    return true;
-                }
-                break;
-            case Held:
-                samples = 0;
-                break;
-        }
-        return false;
+        return None;
     }
 
+    void discover(uint32_t now) { choosing = true; blinkStarted = now; }
+    void stopDiscovery() { choosing = false; }
+
     bool ledOn(bool enabled, bool connected, uint32_t now) {
-        constexpr uint32_t cycle = 2 * halfBlinkMs;
+        if (connected) choosing = false;
+        const uint32_t half = choosing ? 150 : halfBlinkMs;
+        const uint32_t cycle = 2 * half;
         const uint32_t elapsed = now - blinkStarted;
         blinkStarted += (elapsed / cycle) * cycle;
-        return enabled && (connected || elapsed % cycle < halfBlinkMs);
+        return enabled && (connected || elapsed % cycle < half);
     }
 };
 }

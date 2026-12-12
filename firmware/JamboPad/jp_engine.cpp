@@ -8,13 +8,6 @@ namespace jp {
 
 static const int BTN_PAD_BANK = 1, BTN_KNOB_BANK = 2;      // held together: the profile menu
 static const uint32_t MONITOR_MS = 33;
-#ifdef JAMBO_FACTORY_005
-static const int STORE_PAD_LIGHTS = STORE_DEVICE + PROFILES + 1;
-
-static bool validPadLights(const uint8_t *p) {
-    return p[0] <= 1 && p[1] > 0 && p[1] < p[2] && p[2] <= 127;
-}
-#endif
 
 static int clampInt(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
@@ -58,15 +51,11 @@ void Engine::loadAll() {
     if (hal.storeRead(STORE_DEVICE, buf, DEVICE_BYTES) != DEVICE_BYTES || !deserializeDevice(buf, dev)) {
         defaultDevice(dev);
     }
-#ifdef JAMBO_FACTORY_005
-    if (hal.storeRead(STORE_PAD_LIGHTS, buf, sizeof padLights) == sizeof padLights && validPadLights(buf))
-        memcpy(padLights, buf, sizeof padLights);
-#endif
     for (int i = 0; i < PROFILES; i++) {
         if (hal.storeRead(STORE_DEVICE + 1 + i, buf, PROFILE_BYTES) != PROFILE_BYTES ||
             !deserializeProfile(buf, prof[i])) {
             defaultProfile(prof[i], (Side)dev.side);
-        }
+        } else storedProfiles |= 1u << i;
         profileDirty[i] = false;
     }
 }
@@ -81,14 +70,18 @@ bool Engine::saveProfile(int i) {
     static uint8_t buf[PROFILE_BYTES];
     serializeProfile(prof[i], buf);
     bool ok = hal.storeWrite(STORE_DEVICE + 1 + i, buf, PROFILE_BYTES) == PROFILE_BYTES;
-    if (ok) profileDirty[i] = false;
+    if (ok) {
+        storedProfiles |= 1u << i;
+        profileDirty[i] = false;
+    }
     return ok;
 }
 
 void Engine::applyActive() {
     const Profile &p = prof[dev.active];
     buildVelocityLut(p.sens, lut);
-    curLayer = p.startLayer;
+    baseLayer = curLayer = p.startLayer;
+    applyMode();
     resetKnobs();
     applyKeys();
 }
@@ -101,14 +94,18 @@ void Engine::prepareProfileChange(const Profile *next) {
     const Profile &p = prof[dev.active];
     // A held note must be released on its old assignment, even if the new
     // profile uses a different channel, message type or physical mode.
-    for (int pad = 0; pad < PADS; ++pad) {
-        if (pressCtl[pad] != PRESS_NONE) padOff(pad);
-    }
+    releasePads();
     for (int b = 0; b < BUTTONS; ++b) {
         if (btnSent[b]) controlRelease(CTL_BUTTON0 + b);
         btnSent[b] = false;
     }
-    rootPick = scalePick = -1;
+    if (!next) modeDepth = 0;
+    else for (int i = modeDepth - 1; i >= 0; --i) {
+        const int c = CTL_BUTTON0 + modeButtons[i];
+        if (memcmp(&p.ctl[c], &next->ctl[c], sizeof(Control)) != 0)
+            memmove(modeButtons + i, modeButtons + i + 1, --modeDepth - i);
+    }
+    lengthPad = -1;
     for (int c = 0; c < CTL_KNOB0; ++c) {
         if (next && sameBinding(p.ctl[c], next->ctl[c])) continue;
         toggled[c] = false;
@@ -134,12 +131,98 @@ void Engine::resetKnobs() {
     }
 }
 
+void Engine::releasePads() {
+    for (int pad = 0; pad < PADS; ++pad)
+        if (pressCtl[pad] != PRESS_NONE) padOff(pad);
+}
+
 void Engine::setLayer(int L) {
-    if (L < 0 || L >= LAYERS || prof[dev.active].layer[L].type == LAYER_OFF || L == curLayer) return;
-    curLayer = L;
+    if (L < 0 || L >= LAYERS || prof[dev.active].layer[L].type == LAYER_OFF) return;
+    baseLayer = L;
+    applyMode();
+}
+
+void Engine::applyMode() {
+    const auto &p = prof[dev.active];
+    int layer = baseLayer;
+    int mode = 0, button = -1;
+    if (modeDepth) {
+        button = modeButtons[modeDepth - 1];
+        const Control &x = p.ctl[CTL_BUTTON0 + button];
+        mode = x.number;
+        if (mode == ACT_LAYER && p.layer[x.a].type != LAYER_OFF) layer = x.a;
+    }
+    if (mode != padMode || layer != curLayer) {
+        releasePads();
+        memset(menuPad, 0, sizeof menuPad);
+        lengthPad = -1;
+    }
+    padMode = mode;
+    rootPick = mode == ACT_ROOT ? button : -1;
+    scalePick = mode == ACT_SCALE ? button : -1;
     ledDirty = true;
-    uint8_t ev[1] = {(uint8_t)L};
-    sendSysex(EV_LAYER, ev, 1);
+    if (layer != curLayer) {
+        curLayer = layer;
+        uint8_t ev = (uint8_t)layer;
+        sendSysex(EV_LAYER, &ev, 1);
+    }
+}
+
+void Engine::modeButton(int button, bool down) {
+    int index = 0;
+    while (index < modeDepth && modeButtons[index] != button) ++index;
+    if (index < modeDepth) {
+        memmove(modeButtons + index, modeButtons + index + 1, --modeDepth - index);
+    } else if (down) {
+        modeButtons[modeDepth++] = (int8_t)button;
+    }
+    applyMode();
+}
+
+const Layer &Engine::keyboardLayer() const {
+    const Profile &p = prof[dev.active];
+    if (p.layer[curLayer].type == LAYER_KEYS) return p.layer[curLayer];
+    for (const Layer &l : p.layer) if (l.type == LAYER_KEYS) return l;
+    return p.layer[0];
+}
+
+int Engine::gridSlot(int pad) const {
+    int row, col;
+    padPosition((Side)dev.side, pad, row, col);
+    return (3 - row) * 4 + col;
+}
+
+static uint8_t specialChannel(uint8_t mode) {
+    return mode == ACT_SEQ ? 1 : mode == ACT_MUTE ? 4 : 5;
+}
+
+void Engine::specialPad(int pad, uint32_t now) {
+    const int slot = gridSlot(pad);
+    if (padMode != ACT_SEQ && slot >= tracks) return;
+    if (padMode == ACT_SEQ) {
+        const int first = padAt((Side)dev.side, 3, 0);
+        if (slot != 0 && padState[first] == PAD_HELD && menuPad[first]) {
+            if (lengthPad == slot && now - lengthAt <= 400) {
+                uint8_t length = slot + 1;
+                sendSysex(EV_LENGTH, &length, 1);
+                lengthPad = -2;
+            } else {
+                lengthPad = slot;
+                lengthAt = now;
+            }
+            return;
+        }
+        if (slot == 0) {
+            menuPad[pad] = true; // defer step 1 until release, to distinguish a length gesture
+            lengthPad = -1;
+            return;
+        }
+        if (projectPort != PORTS && slot >= stepCount) return;
+    }
+    const uint8_t ch = specialChannel(padMode);
+    const uint8_t note = 36 + slot;
+    send(0x90 | ch, note, 127, 3);
+    send(0x80 | ch, note, 0, 3);
 }
 
 // ------------------------------------------------------------------ pads
@@ -166,7 +249,7 @@ void Engine::padSample(int pad, uint16_t raw, uint32_t nowMs) {
                     uint8_t ev[5] = {(uint8_t)pad, (uint8_t)(padPeak[pad] & 0x7F), (uint8_t)(padPeak[pad] >> 7), lin, vel};
                     sendSysex(EV_HIT, ev, 5);
                 }
-                padOn(pad, vel);
+                padOn(pad, vel, nowMs);
                 if (raw < s.offThreshold) {
                     padState[pad] = PAD_IDLE;
                     padOff(pad);
@@ -203,7 +286,7 @@ void Engine::sendChannelAt(uint8_t ch) {
     }
 }
 
-void Engine::padOn(int pad, uint8_t vel) {
+void Engine::padOn(int pad, uint8_t vel, uint32_t now) {
     ledDirty = true;
     pressCtl[pad] = PRESS_NONE;
     atLast[pad] = 0;
@@ -222,6 +305,7 @@ void Engine::padOn(int pad, uint8_t vel) {
         menuPad[pad] = true;                        // no MIDI for this press
         int k = rootSlot(pad);
         if (k >= 0 && k < SCALE_COUNT) {
+            releasePads();
             keyMask = SCALE_MASKS[k];
             ledDirty = true;
             uint8_t ev[3] = {(uint8_t)k, (uint8_t)(keyMask & 0x7F), (uint8_t)(keyMask >> 7)};
@@ -233,6 +317,7 @@ void Engine::padOn(int pad, uint8_t vel) {
         menuPad[pad] = true;                        // no MIDI for this press
         int k = rootSlot(pad);
         if (k >= 0) {
+            releasePads();
             keyRoot = (uint8_t)k;
             ledDirty = true;
             uint8_t ev[1] = {(uint8_t)k};
@@ -241,8 +326,9 @@ void Engine::padOn(int pad, uint8_t vel) {
         return;
     }
     const Profile &p = prof[dev.active];
-    const Layer &l = p.layer[curLayer];
-    if (l.type == LAYER_KEYS) {
+    if (padMode >= ACT_SEQ) { specialPad(pad, now); return; }
+    if (padMode == ACT_KEYS || p.layer[curLayer].type == LAYER_KEYS) {
+        const Layer &l = keyboardLayer();
         int row, col, kind;
         padPosition((Side)dev.side, pad, row, col);
         int note = keysNote(l, keyRoot, keyMask, keyOctave, row, col, kind);
@@ -270,6 +356,13 @@ void Engine::padOff(int pad) {
     }
     if (menuPad[pad]) {
         menuPad[pad] = false;
+        if (padMode == ACT_SEQ && !menu && gridSlot(pad) == 0) {
+            if (lengthPad == -1 && (projectPort == PORTS || stepCount)) {
+                send(0x91, 36, 127, 3);
+                send(0x81, 36, 0, 3);
+            }
+            lengthPad = -1;
+        }
         return;
     }
     int16_t was = pressCtl[pad];
@@ -296,6 +389,10 @@ void Engine::buttonEvent(int button, bool down, uint32_t nowMs) {
         btnSent[button] = false;
         controlRelease(ctl);
     }
+    if (!down) {
+        const Control &x = prof[dev.active].ctl[ctl];
+        if (x.type == MSG_ACTION && x.mode == MODE_MOMENTARY) modeButton(button, false);
+    }
     if (identify) {
         uint8_t ev[3] = {1, (uint8_t)button, (uint8_t)(down ? 127 : 0)};
         sendSysex(EV_IDENTIFY, ev, 3);
@@ -306,11 +403,8 @@ void Engine::buttonEvent(int button, bool down, uint32_t nowMs) {
 #endif
     const Control &x = prof[dev.active].ctl[ctl];
     if (x.type == MSG_ACTION) {
-        if (x.number == ACT_ROOT || x.number == ACT_SCALE) {
-            int &pick = x.number == ACT_ROOT ? rootPick : scalePick;
-            if (down) pick = button;
-            else if (pick == button) pick = -1;
-            ledDirty = true;
+        if (x.number == ACT_LAYER || x.number == ACT_ROOT || x.number >= ACT_SCALE) {
+            if (down) modeButton(button, true);
         } else if (down) {
             buttonAction(x);
         }
@@ -324,9 +418,17 @@ void Engine::buttonEvent(int button, bool down, uint32_t nowMs) {
 
 void Engine::buttonAction(const Control &x) {
     switch (x.number) {
-        case ACT_LAYER: setLayer(x.a); break;
-        case ACT_OCT_UP: if (keyOctave < 7) { keyOctave++; ledDirty = true; } break;
-        case ACT_OCT_DOWN: if (keyOctave > 0) { keyOctave--; ledDirty = true; } break;
+        case ACT_OCT_UP:
+        case ACT_OCT_DOWN: {
+            uint8_t octave = (uint8_t)clampInt(keyOctave + (x.number == ACT_OCT_UP ? 1 : -1), 0, 7);
+            if (octave != keyOctave) {
+                releasePads();
+                keyOctave = octave;
+                ledDirty = true;
+                sendSysex(EV_OCTAVE, &keyOctave, 1);
+            }
+            break;
+        }
         case ACT_BLUETOOTH: setBluetooth(!dev.ble); break;
         case ACT_PROFILE: selectProfile(x.a); break;
         default: break;
@@ -443,6 +545,17 @@ void Engine::reply(uint8_t cmd, uint8_t status) {
 
 // ------------------------------------------------------------------ MIDI in (USB and BLE-MIDI)
 
+void Engine::midiReset(Port port) {
+    Parser &q = parser[port];
+    q.runStatus = q.dataCount = 0;
+    q.sysexLen = -1;
+    if (projectPort != port) return;
+    projectPort = PORTS;
+    tracks = stepCount = muted = steps = 0;
+    selectedTrack = playhead = 127;
+    ledDirty = true;
+}
+
 void Engine::midiIn(uint8_t b, Port port) {
     Parser &q = parser[port];
     bool thruPort = port != PORT_BLE_CFG;           // the settings service is not MIDI
@@ -460,7 +573,7 @@ void Engine::midiIn(uint8_t b, Port port) {
     if (b == 0xF7) {
         if (q.sysexLen > 0 && q.sysexLen < SYSEX_MAX) {
             q.sysex[q.sysexLen++] = b;
-            if (q.sysexLen >= 5 && memcmp(q.sysex, SYSEX_ID, 4) == 0) handleSysex(q.sysex, q.sysexLen);
+            if (q.sysexLen >= 5 && memcmp(q.sysex, SYSEX_ID, 4) == 0) handleSysex(q.sysex, q.sysexLen, port);
             else if (thruPort && dev.thru == THRU_ALL) hal.dinOut(q.sysex, q.sysexLen);
         }
         q.sysexLen = -1;
@@ -495,6 +608,13 @@ void Engine::handleShort(uint8_t status, uint8_t d1, uint8_t d2) {
     uint8_t type = status & 0xF0, ch = status & 0x0F;
     uint8_t msgType;
     uint8_t value = d2;
+    if (projectPort == PORTS && (type == 0x90 || type == 0x80) &&
+        ch == 1 && d1 >= 36 && d1 < 52) {
+        const uint16_t bit = 1u << (d1 - 36);
+        if (type == 0x90 && d2) steps |= bit;
+        else steps &= ~bit;
+        ledDirty = true;
+    }
     if (type == 0x90) msgType = MSG_NOTE;
     else if (type == 0x80) { msgType = MSG_NOTE; value = 0; }
     else if (type == 0xB0) msgType = MSG_CC;
@@ -505,7 +625,7 @@ void Engine::handleShort(uint8_t status, uint8_t d1, uint8_t d2) {
         const Control &x = p.ctl[c];
         if (x.type == msgType && x.channel == ch && x.number == d1) {
             hostVal[c] = value;
-            if (x.mode == MODE_TOGGLE && p.ledMode != LED_LOCAL) toggled[c] = value != 0;
+            if (x.mode == MODE_TOGGLE) toggled[c] = value != 0;
             ledDirty = true;
         }
     }
@@ -519,7 +639,7 @@ void Engine::handleShort(uint8_t status, uint8_t d1, uint8_t d2) {
     }
 }
 
-void Engine::handleSysex(const uint8_t *m, int len) {
+void Engine::handleSysex(const uint8_t *m, int len, Port port) {
     if (len < 6 || memcmp(m, SYSEX_ID, 4) != 0) return;
     uint8_t cmd = m[4];
     const uint8_t *pl = m + 5;
@@ -529,7 +649,7 @@ void Engine::handleSysex(const uint8_t *m, int len) {
             uint8_t r[] = {ST_OK, FW_MAJOR, FW_MINOR, FW_PATCH, FORMAT_VERSION, dev.side, dev.active, PROFILES,
                            dev.thru, dev.controlsOut, (uint8_t)curLayer, dev.ble
 #ifdef JAMBO_FACTORY_005
-                           , (uint8_t)dev.sideAssigned, padLights[0], padLights[1], padLights[2], 1
+                           , (uint8_t)dev.sideAssigned
 #endif
             };
             sendSysex(CMD_HELLO | REPLY, r, sizeof r);
@@ -553,23 +673,20 @@ void Engine::handleSysex(const uint8_t *m, int len) {
             if (unpack7(pl + 1, n - 1, raw) != PROFILE_BYTES || !deserializeProfile(raw, t)) { reply(cmd, ST_BAD_ARGS); break; }
             int i = pl[0];
             profileDirty[i] = true;
-            Profile &old = prof[i];
-#ifdef JAMBO_FACTORY_005
-            // A lighting-only edit can be applied without releasing held notes.
-            for (int pad = 0; pad < PADS; ++pad) old.ctl[pad].d = t.ctl[pad].d;
-            const bool lightingOnly = memcmp(&old, &t, sizeof old) == 0;
-#else
-            const bool lightingOnly = false;
-#endif
-            if (i == dev.active && !lightingOnly) {
+            if (i == dev.active) {
                 prepareProfileChange(&t);
+                const Profile &old = prof[i];
                 bool keysChanged = memcmp(&old.keys, &t.keys, sizeof t.keys) != 0;
                 prof[i] = t;
                 buildVelocityLut(t.sens, lut);
-                if (t.layer[curLayer].type == LAYER_OFF) setLayer(t.startLayer);
-                if (keysChanged) applyKeys();
+                if (t.layer[baseLayer].type == LAYER_OFF) baseLayer = t.startLayer;
+                applyMode();
+                if (keysChanged) {
+                    hostScale = false;
+                    applyKeys();
+                }
+                ledDirty = true;
             } else prof[i] = t;
-            if (i == dev.active) ledDirty = true;
             uint8_t r[2] = {ST_OK, (uint8_t)i};
             sendSysex(cmd | REPLY, r, 2);
             break;
@@ -602,9 +719,20 @@ void Engine::handleSysex(const uint8_t *m, int len) {
                 dev.side = oldSide;
                 dev.sideAssigned = oldAssigned;
             }
+            else {
+                if (oldSide != dev.side) {
+                    prepareProfileChange();
+                    if (!oldAssigned) {
+                        for (int i = 0; i < PROFILES; ++i)
+                            if (!(storedProfiles & (1u << i)) && !profileDirty[i])
+                                defaultProfile(prof[i], (Side)dev.side);
+                    }
+                    applyActive();
+                }
 #ifdef JAMBO_FACTORY_005
-            else hal.setSide((Side)dev.side);
+                hal.setSide((Side)dev.side);
 #endif
+            }
             uint8_t r[2] = {(uint8_t)(ok ? ST_OK : ST_STORE_ERROR), dev.side};
             sendSysex(cmd | REPLY, r, 2);
             break;
@@ -647,6 +775,17 @@ void Engine::handleSysex(const uint8_t *m, int len) {
             identify = pl[0] != 0;
             reply(cmd, ST_OK);
             break;
+        case CMD_PROJECT:
+            if (port == PORT_BLE_CFG || n != 10 || pl[0] > 16 || pl[6] > 16 || pl[4] > 3 || pl[9] > 3) break;
+            tracks = pl[0];
+            selectedTrack = pl[1];
+            muted = pl[2] | pl[3] << 7 | pl[4] << 14;
+            playhead = pl[5];
+            stepCount = pl[6];
+            steps = pl[7] | pl[8] << 7 | pl[9] << 14;
+            projectPort = port;
+            ledDirty = true;
+            break;
         case CMD_SET_SCALE:
             // from the app, no reply (it may be sent to every port): root, mask bits 0-6, bits 7-11, octave (127 = keep)
             if (n < 3) break;
@@ -654,7 +793,10 @@ void Engine::handleSysex(const uint8_t *m, int len) {
             hostRoot = pl[0] % 12;
             hostMask = (uint16_t)((pl[1] & 0x7F) | (pl[2] & 0x1F) << 7);
             if (n >= 4 && pl[3] <= 7) hostOctave = pl[3];
-            if (prof[dev.active].keys.followHost) applyKeys();
+            if (prof[dev.active].keys.followHost) {
+                if (hostRoot != keyRoot || hostMask != keyMask || hostOctave != keyOctave) releasePads();
+                applyKeys();
+            }
             break;
         case CMD_SET_MIDI_OUT: {
             if (n < 2 || pl[0] > THRU_ALL) { reply(cmd, ST_BAD_ARGS); break; }
@@ -685,18 +827,6 @@ void Engine::handleSysex(const uint8_t *m, int len) {
             reply(cmd, ST_OK);
             break;
         }
-#ifdef JAMBO_FACTORY_005
-        case CMD_SET_PAD_LIGHTS:
-            if (n != (int)sizeof padLights || !validPadLights(pl)) { reply(cmd, ST_BAD_ARGS); break; }
-            if (hal.storeWrite(STORE_PAD_LIGHTS, pl, sizeof padLights) != sizeof padLights) {
-                reply(cmd, ST_STORE_ERROR);
-                break;
-            }
-            memcpy(padLights, pl, sizeof padLights);
-            ledDirty = true;
-            reply(cmd, ST_OK);
-            break;
-#endif
         default:
             break;
     }
@@ -717,69 +847,55 @@ void Engine::tick(uint32_t nowMs) {
     if (ledDirty) updateLeds();
 }
 
-uint32_t Engine::padShade(uint8_t palette, uint8_t level, bool twoLevel) {
-#ifdef JAMBO_FACTORY_005
-    // The high bit tags active pads. Low bits hold the original brightness.
-    if (twoLevel) return paletteRgb(palette ? palette : 1, padLights[1 + (level >> 7)]);
-#else
-    (void)twoLevel;
-#endif
-    return paletteRgb(palette, level & 127);
+uint32_t Engine::specialColor(int slot) const {
+    if (padMode == ACT_SEQ) {
+        if (projectPort != PORTS && slot >= stepCount) return 0;
+        if (slot == playhead) return paletteRgb(5, 127);
+        return paletteRgb(1, (steps & (1u << slot)) ? 127 : projectPort != PORTS ? 3 : 0);
+    }
+    if (slot >= tracks) return 0;
+    if (padMode == ACT_MUTE) return paletteRgb(2, (muted & (1u << slot)) ? 127 : 16);
+    return slot == selectedTrack ? paletteRgb(5, 127) : paletteRgb(1, 16);
 }
 
 uint32_t Engine::padColor(int pad) {
     const Profile &p = prof[dev.active];
-#ifdef JAMBO_FACTORY_005
-    const uint8_t mode = p.ctl[pad].d;
-    const bool twoLevel = mode == PAD_LIGHT_INHERIT ? padLights[0] : mode == PAD_LIGHT_ON;
-#else
-    const bool twoLevel = false;
-#endif
-    const auto shade = [this, twoLevel](uint8_t palette, uint8_t level) {
-        return padShade(palette, level, twoLevel);
-    };
-    bool pressed = padState[pad] != PAD_IDLE && !menuPad[pad];
+    bool pressed = !menuPad[pad] && (padState[pad] == PAD_ATTACK ||
+        (padState[pad] == PAD_HELD && pressCtl[pad] != PRESS_NONE));
     if (menu) {
         int slot = menuSlot(pad);
-        return slot < 0 ? 0 : shade(slot == dev.active ? 1 : 11, slot == dev.active ? 255 : 24);
+        return slot < 0 ? 0 : paletteRgb(slot == dev.active ? 1 : 11, slot == dev.active ? 127 : 24);
     }
-    if (scalePick >= 0 || rootPick >= 0) {
+    if (scalePick >= 0) {
         int k = rootSlot(pad);
-        bool scale = scalePick >= 0;
-        if (k < 0 || (scale && k >= SCALE_COUNT)) return 0;
-        if (pressed) return shade(1, 255);
-        if (scale ? SCALE_MASKS[k] == keyMask : k == keyRoot) return shade(5, 255);
-        return scale ? shade(9, 24) : shade(1, 20);
+        if (k < 0 || k >= SCALE_COUNT) return 0;
+        if (pressed) return paletteRgb(1, 127);
+        return SCALE_MASKS[k] == keyMask ? paletteRgb(5, 127) : paletteRgb(9, 24);
     }
-    const Layer &l = p.layer[curLayer];
-    if (l.type == LAYER_KEYS) {
+    if (rootPick >= 0) {
+        int k = rootSlot(pad);
+        if (k < 0) return 0;
+        if (pressed) return paletteRgb(1, 127);
+        if (k == keyRoot) return paletteRgb(5, 127);
+        return (keyMask & (1u << ((k + 12 - keyRoot) % 12))) ? paletteRgb(1, 127) : 0;
+    }
+    if (padMode >= ACT_SEQ) return specialColor(gridSlot(pad));
+    if (padMode == ACT_KEYS || p.layer[curLayer].type == LAYER_KEYS) {
+        const Layer &l = keyboardLayer();
         int row, col, kind;
         padPosition((Side)dev.side, pad, row, col);
         int note = keysNote(l, keyRoot, keyMask, keyOctave, row, col, kind);
         if (note < 0) return 0;
-        if (pressed) return shade(l.pressedColor, 255);
-        if (kind == 2) return shade(l.rootColor, 255);
-        if (kind == 1) return shade(l.scaleColor, 40);
-        return shade(l.outColor, 12);
+        return pressed ? paletteRgb(5, 127) : paletteRgb(1, kind ? 127 : 16);
     }
     int ctl = curLayer * PADS + pad;
     const Control &x = p.ctl[ctl];
     uint8_t value = hostVal[ctl];
-    if (p.ledMode != LED_HOST && pressed && (x.mode != MODE_TOGGLE || toggled[ctl]))
-        return shade(x.b, 255);
-    if (p.ledMode != LED_LOCAL) {
-        if (rgbOverrideOn[pad]) {
-            const uint32_t color = rgbOverride[pad];
-#ifdef JAMBO_FACTORY_005
-            if (twoLevel) return color ? normalizeRgb(color, padLights[2]) : shade(x.a, 32);
-#endif
-            return color;
-        }
-        if (value) return shade(x.c, value | 128);
-        if (p.ledMode == LED_HOST) return shade(x.c, 0);
-    }
-    if (toggled[ctl]) return shade(x.b, 192);
-    return shade(x.a, 32);
+    if (pressed && (x.mode != MODE_TOGGLE || toggled[ctl])) return paletteRgb(x.b, 127);
+    if (rgbOverrideOn[pad]) return rgbOverride[pad];
+    if (value > 0) return paletteRgb(x.c, value);
+    if (toggled[ctl]) return paletteRgb(x.b, 64);
+    return paletteRgb(x.a, 32);
 }
 
 void Engine::updateLeds() {
@@ -793,16 +909,17 @@ void Engine::updateLeds() {
         bool on;
         if (x.type == MSG_ACTION) {
             switch (x.number) {
-                case ACT_LAYER: on = x.a == curLayer; break;
+                case ACT_LAYER: case ACT_ROOT: case ACT_SCALE: case ACT_KEYS:
+                case ACT_SEQ: case ACT_MUTE: case ACT_TRACKS:
+                    on = modeDepth && modeButtons[modeDepth - 1] == b; break;
                 case ACT_PROFILE: on = x.a == dev.active; break;
                 case ACT_BLUETOOTH: on = dev.ble; break;
                 default: on = btnDown[b]; break;    // ROOT, SCALE, OCTAVE: while held
             }
         }
-        else if (p.ledMode == LED_HOST) on = hostVal[ctl] > 0;
         else if (x.mode == MODE_TOGGLE)
-            on = toggled[ctl];
-        else on = btnDown[b] || (p.ledMode == LED_BOTH && hostVal[ctl] > 0);
+            on = toggled[ctl] || hostVal[ctl] > 0;
+        else on = btnDown[b] || hostVal[ctl] > 0;
         hal.buttonLed(b, on);
     }
 }

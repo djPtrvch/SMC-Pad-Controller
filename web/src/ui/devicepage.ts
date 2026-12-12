@@ -78,7 +78,10 @@ async function connectUsb() {
     if (app.units.some(unit => unit.dev?.connected && unit.dev.link.midiInputId === port.input.id)) continue;
     try { await connect(port.input.id); } catch (error) { errors.push(error); }
   }
-  if (errors.length) throw errors[0];
+  const inputIds = new Set(pads.map(pad => pad.input.id));
+  const usable = [...app.units.map(unit => unit.dev), ...ui.sideSetup.keys()]
+    .some(dev => dev?.connected && inputIds.has(dev.link.midiInputId ?? ''));
+  if (!usable && errors.length) throw errors[0];
 }
 
 function connectBluetooth(previous?: BluetoothDevice) {

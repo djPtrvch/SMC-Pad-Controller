@@ -449,6 +449,10 @@ static void testKeysNotes() {
     CHECK(keysNote(l, 9, SCALE_MASKS[1], 3, 3, 2, kind) == 60);
     CHECK(keysNote(l, 9, SCALE_MASKS[1], 3, 2, 3, kind) == 69 && kind == 2);    // degree 7: A an octave up
     CHECK(keysNote(l, 0, SCALE_MASKS[0], 7, 0, 3, kind) == -1 || kind >= 0);    // high octave: stays in range or -1
+    l.layout = KEYS_CHROMATIC;
+    l.rowStep = 12;
+    CHECK(keysNote(l, 11, SCALE_MASKS[0], 7, 0, 3, kind) == 122);
+    CHECK(keysNote(l, 11, SCALE_MASKS[0], 7, 3, 0, kind) == 83);
 }
 
 static void sideLeft(MockHal &hal) {
@@ -480,8 +484,8 @@ static void testLayersAndKeys() {
     CHECK(e.root() == 9 && e.scaleMask() == SCALE_MASKS[1] && e.octave() == 2);
     e.tick(0);
     int bl = padAt(SIDE_LEFT, 3, 0);                    // bottom-left as the unit sits: the root
-    CHECK(hal.rgb[bl] == paletteRgb(5, 127));
-    CHECK(hal.rgb[padAt(SIDE_LEFT, 3, 1)] == paletteRgb(0, 12));     // A#: outside, off
+    CHECK(hal.rgb[bl] == paletteRgb(1, 127));
+    CHECK(hal.rgb[padAt(SIDE_LEFT, 3, 1)] == paletteRgb(1, 16));     // A#: outside, dim
     hal.out.clear();
     uint32_t t = 0;
     for (int k = 0; k < 5; k++) { e.padSample(bl, 900, t); t += 3; }
@@ -744,6 +748,120 @@ static void writeVectors(const char *path) {
     std::fclose(f);
 }
 
+static void testProjectPadModes(Side side) {
+    MockHal hal;
+    Device dev;
+    defaultDevice(dev);
+    dev.side = side;
+    uint8_t bytes[DEVICE_BYTES];
+    serializeDevice(dev, bytes);
+    hal.store[STORE_DEVICE].assign(bytes, bytes + DEVICE_BYTES);
+    Engine e(hal);
+    e.begin(0);
+    uint32_t now = 0;
+    Profile p = e.activeProfile();
+    for (int k = 0; k < KNOBS; ++k)
+        CHECK(p.ctl[CTL_KNOB0 + k].channel == (side == SIDE_RIGHT));
+    p.ctl[CTL_KNOB0].channel = 10;
+    p.ctl[CTL_BUTTON0 + 3] = {MSG_ACTION, 0, ACT_SEQ, MODE_TOGGLE, 0, 0, 0, 0};
+    p.ctl[CTL_BUTTON0 + 4] = {MSG_ACTION, 0, ACT_MUTE, MODE_MOMENTARY, 0, 0, 0, 0};
+    p.ctl[CTL_BUTTON0 + 5] = {MSG_ACTION, 0, ACT_TRACKS, MODE_TOGGLE, 0, 0, 0, 0};
+    p.ctl[CTL_BUTTON0 + 6] = {MSG_ACTION, 0, ACT_KEYS, MODE_MOMENTARY, 0, 0, 0, 0};
+    p.ctl[CTL_BUTTON0 + 7] = {MSG_ACTION, 0, ACT_OCT_UP, MODE_MOMENTARY, 0, 0, 0, 0};
+    const int first = padAt(side, 3, 0), second = padAt(side, 3, 1);
+    const int third = padAt(side, 3, 2), fourth = padAt(side, 3, 3);
+    const int last = padAt(side, 0, 3);
+    p.ctl[first].a = 34; // bright red
+    p.ctl[second].a = 18; // dim red
+    p.ctl[third].a = 0;
+    setProfile(e, 0, p);
+    feed(e, sysex(CMD_SAVE, {}));
+    e.tick(++now);
+    CHECK(hal.rgb[first] == 0xff0000 && hal.rgb[second] == 0x200000 && hal.rgb[third] == 0);
+    CHECK(hal.rgb[first] != hal.rgb[second]);
+
+    const auto button = [&](int id, bool down) { e.buttonEvent(id, down, ++now); e.tick(now); };
+    const auto tap = [&](int id) { button(id, true); button(id, false); };
+    const auto project = [&](std::vector<uint8_t> data, Engine::Port port) {
+        feed(e, sysex(CMD_PROJECT, data), port);
+        e.tick(++now);
+    };
+    tap(3);
+    feed(e, {0x91, 37, 127}, Engine::PORT_USB);
+    e.tick(++now);
+    CHECK(hal.rgb[second] == 0xffffff);
+    project({3, 1, 4, 0, 0, 0, 4, 2, 0, 0}, Engine::PORT_BLE_MIDI);
+    CHECK(hal.rgb[first] == 0xffc000 && hal.rgb[second] == 0xffffff);
+    CHECK(hal.rgb[third] != 0 && hal.rgb[last] == 0);
+    project({3, 1, 4, 0, 0, 1, 4, 2, 0, 0}, Engine::PORT_USB);
+    CHECK(hal.rgb[first] == paletteRgb(1, 3) && hal.rgb[second] == 0xffc000);
+    hal.out.clear();
+    hit(e, second, 900, now, 400);
+    CHECK(hal.out.size() == 2 && hal.out.front() == std::vector<uint8_t>({0x91, 37, 127}));
+    hal.out.clear();
+    e.padSample(first, 900, now);
+    now += 20;
+    e.padSample(first, 900, now);
+    hit(e, fourth, 900, now);
+    hit(e, fourth, 900, now);
+    e.padSample(first, 0, ++now);
+    CHECK(hal.out.size() == 1 && hal.last() == sysex(EV_LENGTH, {4}));
+
+    button(4, true);
+    CHECK(hal.rgb[third] == 0xff0000 && hal.rgb[first] == paletteRgb(2, 16));
+    CHECK(hal.rgb[fourth] == 0);
+    hal.out.clear();
+    hit(e, fourth, 900, now);
+    CHECK(hal.out.empty());
+    hit(e, third, 900, now);
+    CHECK(hal.out.front() == std::vector<uint8_t>({0x94, 38, 127}));
+    project({4, 0, 1, 0, 0, 127, 3, 1, 0, 0}, Engine::PORT_BLE_MIDI);
+    CHECK(hal.rgb[fourth] == paletteRgb(2, 16) && hal.rgb[first] == 0xff0000);
+    button(4, false);
+    CHECK(hal.rgb[first] == 0xffffff && hal.rgb[fourth] == 0);
+
+    tap(5);
+    CHECK(hal.rgb[first] == 0xffc000 && hal.rgb[fourth] == paletteRgb(1, 16));
+    project({2, 1, 0, 0, 0, 127, 0, 0, 0, 0}, Engine::PORT_USB);
+    CHECK(hal.rgb[first] == paletteRgb(1, 16) && hal.rgb[second] == 0xffc000 && !hal.rgb[third]);
+    hal.out.clear();
+    hit(e, second, 900, now);
+    CHECK(hal.out.front() == std::vector<uint8_t>({0x95, 37, 127}));
+    tap(5);
+    CHECK(hal.rgb[first] == 0); // previous Sequencer mode, new project's length is zero
+    tap(3);
+    CHECK(hal.rgb[first] == 0xff0000);
+    feed(e, {0x81, 37, 0}); // ordinary bank feedback remains independent of project state
+
+    button(6, true);
+    CHECK(hal.rgb[first] == 0xffffff && hal.rgb[second] == paletteRgb(1, 16));
+    hal.out.clear();
+    e.padSample(second, 900, now);
+    now += 20;
+    e.padSample(second, 900, now);
+    e.tick(now);
+    CHECK(hal.rgb[second] == 0xffc000 && (hal.last()[0] & 0xf0) == 0x90 && hal.last()[1] == 49);
+    button(6, false);
+    CHECK(hal.rgb[second] == 0x200000 && (hal.last()[0] & 0xf0) == 0x80 && hal.last()[1] == 49);
+    e.padSample(second, 0, ++now);
+    tap(7);
+    CHECK(e.octave() == 4 && hal.last() == sysex(EV_OCTAVE, {4}));
+    tap(5);
+    project({1, 0, 0, 0, 0, 127, 0, 0, 0, 0}, Engine::PORT_BLE_MIDI);
+    CHECK(hal.rgb[first] == 0xffc000);
+    e.midiReset(Engine::PORT_BLE_MIDI);
+    e.tick(++now);
+    CHECK(hal.rgb[first] == 0 && hal.rgb[second] == 0);
+    hal.out.clear();
+    hit(e, first, 900, now);
+    CHECK(hal.out.empty());
+
+    Engine restarted(hal);
+    restarted.begin(now);
+    CHECK(restarted.activeProfile().ctl[CTL_KNOB0].channel == 10);
+    CHECK(restarted.activeProfile().ctl[first].a == 34);
+}
+
 int main(int argc, char **argv) {
     testPacking();
     testProfileRoundTrip();
@@ -763,6 +881,8 @@ int main(int argc, char **argv) {
     testScales();
     testKeysNotes();
     testLayersAndKeys();
+    testProjectPadModes(SIDE_LEFT);
+    testProjectPadModes(SIDE_RIGHT);
     testFollowHostOff();
     testRootPick();
     testBluetoothAndProfileButtons();

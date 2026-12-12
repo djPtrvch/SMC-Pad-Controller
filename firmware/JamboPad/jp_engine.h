@@ -30,7 +30,8 @@ enum Command : uint8_t {
     CMD_BOOTLOADER = 0x09, CMD_FACTORY_RESET = 0x0A, CMD_IDENTIFY = 0x0B,
     CMD_SET_SCALE = 0x0C, CMD_SET_MIDI_OUT = 0x0D, CMD_SET_LAYER = 0x0E, CMD_SET_BLUETOOTH = 0x0F,
     CMD_DIN_OUT = 0x11,             // packed MIDI bytes straight to MIDI OUT, no reply (fw 0.7)
-    CMD_SET_PAD_LIGHTS = 0x12,      // device-wide brightness for factory 005
+    CMD_PROJECT = 0x13,
+    EV_OCTAVE = 0x68, EV_LENGTH = 0x69,
     REPLY = 0x40,                   // a reply is the command | 0x40
     EV_PRESSURE = 0x60, EV_HIT = 0x61, EV_IDENTIFY = 0x62, EV_PROFILE = 0x63, EV_LAYER = 0x64, EV_ROOT = 0x65, EV_BLUETOOTH = 0x66, EV_SCALE = 0x67,
 };
@@ -54,6 +55,7 @@ public:
     // inputs, each with its own parser: USB, BLE-MIDI, the Bluetooth settings service
     enum Port : uint8_t { PORT_USB = 0, PORT_BLE_MIDI = 1, PORT_BLE_CFG = 2, PORTS = 3 };
     void midiIn(uint8_t byte, Port port = PORT_USB);
+    void midiReset(Port port);
     void tick(uint32_t nowMs);                                  // every loop()
 
     // for the tests and the sketch
@@ -75,14 +77,19 @@ private:
 
     Hal &hal;
     Device dev;
-#ifdef JAMBO_FACTORY_005
-    uint8_t padLights[3] = {0, 24, 127};  // legacy default, inactive level, active level
-#endif
     Profile prof[PROFILES];
     uint8_t lut[128];
 
     // runtime keys state: from the profile, or from the app (SET_SCALE) when the profile follows it
-    int curLayer = 0;
+    int curLayer = 0, baseLayer = 0;
+    int8_t modeButtons[BUTTONS] = {};
+    uint8_t modeDepth = 0;
+    uint8_t padMode = 0; // zero means the current bank
+    uint8_t tracks = 0, selectedTrack = 127, stepCount = 0, playhead = 127;
+    uint16_t muted = 0, steps = 0;
+    Port projectPort = PORTS;
+    int8_t lengthPad = -1;
+    uint32_t lengthAt = 0;
     uint8_t keyRoot = 0, keyOctave = 3;
     uint16_t keyMask = 0xAB5;
     bool hostScale = false;
@@ -115,6 +122,7 @@ private:
     bool identify = false;
     uint32_t monitorAt = 0;
     bool ledDirty = true;
+    uint8_t storedProfiles = 0;
     bool profileDirty[PROFILES] = {};
 
     // MIDI input parsers, one per port
@@ -133,12 +141,19 @@ private:
     bool saveDevice();
     bool saveProfile(int i);
     void setLayer(int L);
+    void modeButton(int button, bool down);
+    void applyMode();
+    void releasePads();
+    const Layer &keyboardLayer() const;
+    int gridSlot(int pad) const;
+    void specialPad(int pad, uint32_t now);
+    uint32_t specialColor(int slot) const;
     void selectProfile(int i);
 #ifndef JAMBO_FACTORY_005
     void setBluetooth(bool on);
 #endif
 
-    void padOn(int pad, uint8_t vel);
+    void padOn(int pad, uint8_t vel, uint32_t now);
     void padOff(int pad);
     void controlPress(int ctl, uint8_t value);
     void controlRelease(int ctl);
@@ -150,10 +165,9 @@ private:
     void sendChannelAt(uint8_t ch);
 
     void handleShort(uint8_t status, uint8_t d1, uint8_t d2);
-    void handleSysex(const uint8_t *msg, int len);
+    void handleSysex(const uint8_t *msg, int len, Port port);
     void updateLeds();
     uint32_t padColor(int pad);
-    uint32_t padShade(uint8_t palette, uint8_t level, bool twoLevel);
     void checkMenu();
     int menuSlot(int pad) const;    // 0..3 when the pad is in the top row, else -1
     int rootSlot(int pad) const;    // 0..11 (C..B) for the three lower rows, else -1

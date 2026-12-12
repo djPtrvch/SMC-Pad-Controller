@@ -14,7 +14,7 @@ export const DEVICE_BYTES = 6;
 export const enum Side { RIGHT = 0, LEFT = 1 }
 export const MSG_TYPES = ['OFF', 'NOTE', 'CC', 'PC'] as const;
 export const MSG_ACTION = 4;
-export const ACTIONS = ['PAD BANK', 'OCTAVE UP', 'OCTAVE DOWN', 'KEY NOTE (HOLD)', 'BLUETOOTH', 'PROFILE (ALL SETTINGS)', 'SCALE (HOLD)'] as const;
+export const ACTIONS = ['PAD BANK', 'OCTAVE UP', 'OCTAVE DOWN', 'KEY NOTE', 'BLUETOOTH', 'PROFILE (ALL SETTINGS)', 'SCALE', 'KEYBOARD', 'SEQUENCER', 'MUTE', 'TRACKS'] as const;
 export const ACT_LAYER = 0, ACT_ROOT = 3, ACT_BLUETOOTH = 4, ACT_PROFILE = 5, ACT_SCALE = 6;
 export const LAYER_TYPES = ['OFF', 'CUSTOM', 'KEYS'] as const;   // a layer is a pad bank in the interface
 export const LAYER_OFF = 0, LAYER_CUSTOM = 1, LAYER_KEYS = 2;
@@ -45,7 +45,6 @@ export const PALETTE = [
 export const PALETTE_NAMES = ['OFF', 'WHITE', 'RED', 'ORANGE-RED', 'ORANGE', 'YELLOW', 'LIME', 'GREEN', 'MINT', 'CYAN', 'SKY', 'BLUE', 'INDIGO', 'VIOLET', 'MAGENTA', 'PINK'];
 
 export interface Control { type: number; channel: number; number: number; mode: number; a: number; b: number; c: number; d: number }
-export enum PadLightMode { Inherit, Off, On } // byte d of the first 16 controls, shared across pad banks
 export interface Sensitivity {
   onThreshold: number; offThreshold: number; fullScale: number; attackMs: number;
   curve: number; velMin: number; velMax: number; fixedVelocity: number; custom: number[];
@@ -154,12 +153,14 @@ export function sanitize(p: Profile): void {
       } else {
         x.a = 0;
       }
-      x.b = x.c = x.d = 0;
+      const bank = x.type === MSG_ACTION && x.number === 0;
+      if (bank && !x.d) x.mode = 1;
+      x.d = +bank;
+      x.b = x.c = 0;
     } else {
       if (x.type > 3) x.type = 0;
       if (x.mode > 1) x.mode = 0;
-      x.a &= 15; x.b &= 15; x.c &= 15;
-      if (c >= PADS || x.d > PadLightMode.On) x.d = PadLightMode.Inherit;
+      x.a %= 48; x.b %= 48; x.c %= 48; x.d = 0;
     }
   });
   if (p.ledMode > 2) p.ledMode = 2;
@@ -255,11 +256,11 @@ export function defaultProfile(side: Side): Profile {
   const ch = side === Side.LEFT ? 1 : 2;
   for (let b = 0; b < BUTTONS; b++) {
     const slot = buttonSlot(side, b);
-    c[CTL_BUTTON0 + b] = side === Side.LEFT && slot < 4 ? ctl(MSG_ACTION, 0, 0, 0, slot, 0, 0) : ctl(1, ch, slot, 0, 0, 0, 0);
+    c[CTL_BUTTON0 + b] = side === Side.LEFT && slot < 4 ? ctl(MSG_ACTION, 0, 0, 1, slot, 0, 0, 1) : ctl(1, ch, slot, 0, 0, 0, 0);
   }
   for (let k = 0; k < KNOBS; k++) {
     const [row, col] = knobPosition(side, k);
-    c[CTL_KNOB0 + k] = ctl(2, 0, row * 4 + (side === Side.LEFT ? 0 : 2) + col, 0, 0, 127, 1);
+    c[CTL_KNOB0 + k] = ctl(2, +(side === Side.RIGHT), row * 4 + (side === Side.LEFT ? 0 : 2) + col, 0, 0, 127, 1);
   }
   return { name: side === Side.LEFT ? 'JAMbo L' : 'JAMbo R', sens, layer, ctl: c, ledMode: 2, startLayer: 0, keys: { root: 0, scale: 0, octave: 3, followHost: 1 } };
 }
@@ -275,13 +276,14 @@ export function scaleSteps(mask: number): number[] {
 // note of the pad at (row, col) as the unit sits; kind 0 outside the scale, 1 in it, 2 root
 export function keysNote(l: Layer, root: number, mask: number, octave: number, row: number, col: number): { note: number; kind: number } {
   const vr = 3 - row;
-  const base = 12 * (octave + 1) + root;
+  let base = 12 * (octave + 1) + root;
   let note: number, kind: number;
   if (l.layout === 1) {
     const steps = scaleSteps(mask | 1), n = steps.length, k = vr * l.rowStep + col;
     note = base + 12 * Math.floor(k / n) + steps[k % n];
     kind = k % n === 0 ? 2 : 1;
   } else {
+    while (base + 3 * l.rowStep + 3 > 127) base -= 12;
     note = base + vr * l.rowStep + col;
     const rel = (((note - root) % 12) + 12) % 12;
     kind = rel === 0 ? 2 : mask & (1 << rel) ? 1 : 0;
@@ -328,6 +330,7 @@ export function linearVelocity(s: Sensitivity, pad: number, peak: number): numbe
 }
 
 export function paletteRgb(index: number, level: number): number {
+  if (index >= 16) level = index < 32 ? 16 : 127;
   const c = PALETTE[index & 15];
   level = Math.min(127, level);
   const r = Math.trunc((((c >> 16) & 255) * level) / 127), g = Math.trunc((((c >> 8) & 255) * level) / 127), b = Math.trunc(((c & 255) * level) / 127);
@@ -344,7 +347,6 @@ export const CMD = {
   MONITOR: 0x07, SET_RGB: 0x08, BOOTLOADER: 0x09, FACTORY_RESET: 0x0a, IDENTIFY: 0x0b,
   SET_SCALE: 0x0c, SET_MIDI_OUT: 0x0d, SET_LAYER: 0x0e, SET_BLUETOOTH: 0x0f,
   DIN_OUT: 0x11, // from the app (JAMbo): packed MIDI bytes to MIDI OUT, fw 0.7.0+
-  SET_PAD_LIGHTS: 0x12,
 } as const;
 export const REPLY = 0x40;
 export const EV = { PRESSURE: 0x60, HIT: 0x61, IDENTIFY: 0x62, PROFILE: 0x63, LAYER: 0x64, ROOT: 0x65, BLUETOOTH: 0x66, SCALE: 0x67 } as const;
@@ -357,5 +359,4 @@ export function parseSysex(m: Uint8Array): { cmd: number; data: Uint8Array } | n
   return { cmd: m[4], data: m.slice(5, m.length - 1) };
 }
 
-export interface PadLights { enabled: boolean; inactive: number; active: number }
-export interface Hello { fw: string; format: number; side: Side; active: number; profiles: number; thru: number; controlsOut: number; layer: number; ble: number; sideAssigned?: boolean; padLights?: PadLights; individualPadLights?: boolean }
+export interface Hello { fw: string; format: number; side: Side; active: number; profiles: number; thru: number; controlsOut: number; layer: number; ble: number; sideAssigned?: boolean }

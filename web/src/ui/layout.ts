@@ -1,11 +1,12 @@
 // LAYOUT: both units as they sit side by side (the left one turned by 180°), pad layers,
 // and the editors of a control, a layer and the KEYS scale.
 import {
-  ACTIONS, ACT_ROOT, ACT_SCALE, BUTTONS, BUTTON_COLORS, BUTTON_MODES, BUTTON_NAMES, CTL_BUTTON0, CTL_KNOB0, KEYS_LAYOUTS, KNOB_MODES, LAYERS, LAYER_CUSTOM, LAYER_KEYS, LAYER_OFF, PadLightMode,
-  LAYER_TYPES, LED_MODES, MSG_ACTION, MSG_TYPES, NOTE_NAMES, PADS, PALETTE_NAMES, Profile, SCALES, Side, cssColor, isButton, isKnob,
-  isPad, keysNote, knobPosition, noteName, padAt, padPosition, paletteRgb, type PadLights,
+  ACTIONS, ACT_ROOT, ACT_SCALE, BUTTONS, BUTTON_MODES, BUTTON_NAMES, CTL_BUTTON0, CTL_KNOB0, KEYS_LAYOUTS, KNOB_MODES, LAYERS, LAYER_CUSTOM, LAYER_KEYS, LAYER_OFF,
+  LAYER_TYPES, MSG_ACTION, MSG_TYPES, NOTE_NAMES, PADS, PALETTE_NAMES, Profile, SCALES, Side, cssColor, isButton, isKnob,
+  isPad, keysNote, knobPosition, noteName, padAt, padPosition, paletteRgb,
 } from '../protocol';
-import { Unit, app, changed, profileEdited, profileOf, run, flushProfiles, report } from '../state';
+import { t } from '../i18n';
+import { Unit, app, changed, profileEdited, profileOf, run } from '../state';
 import { field, h, num, segmented, select, toggle } from './dom';
 
 // A unit in the RIGHT orientation (as it comes, checked on the photo): knobs | pads | buttons.
@@ -28,41 +29,6 @@ function rectOf(side: Side, kind: 'pad' | 'button' | 'knob', i: number): Rect {
   return side === Side.LEFT ? { x: W - r.x - r.w, y: H - r.y - r.h, w: r.w, h: r.h } : r;
 }
 
-function padBrightness(u: Unit) {
-  const { dev, hello } = u;
-  const lights = hello?.padLights;
-  if (!dev?.connected || !hello || !lights) return null;
-  const update = (next: Partial<PadLights>) => {
-    // The focused numeric input can keep its existing DOM through an ACK.
-    const current = hello.padLights;
-    if (!current || app.busy || !dev.connected) return;
-    const settings = { ...current, ...next };
-    if (next.inactive !== undefined) settings.inactive = Math.min(settings.inactive, current.active - 1);
-    if (next.active !== undefined) settings.active = Math.max(settings.active, current.inactive + 1);
-    if (settings.enabled === current.enabled && settings.inactive === current.inactive && settings.active === current.active) return;
-    void run('pad brightness', async () => {
-      await dev.setPadLights(settings);
-      hello.padLights = settings;
-    });
-  };
-  return h('div', { class: 'row' },
-    field('Inactive pad brightness', num(lights.inactive, 1, lights.active - 1, inactive => update({ inactive }))),
-    field('Active pad brightness', num(lights.active, lights.inactive + 1, 127, active => update({ active }))),
-  );
-}
-
-function padLightSwitch(u: Unit, ctl: number) {
-  const dev = u.dev;
-  if (!dev?.connected || !u.hello?.individualPadLights) return null;
-  const pad = profileOf(u).ctl[ctl % PADS];
-  const enabled = pad.d === PadLightMode.Inherit ? !!u.hello.padLights?.enabled : pad.d === PadLightMode.On;
-  return toggle('Two-level pad lighting', enabled, on => {
-    pad.d = on ? PadLightMode.On : PadLightMode.Off;
-    profileEdited(u);
-    void flushProfiles(dev).catch(report);
-  });
-}
-
 function keysState(p: Profile) {
   return { root: p.keys.root, mask: SCALES[p.keys.scale].mask, octave: p.keys.octave };
 }
@@ -80,9 +46,14 @@ export function controlName(u: Unit, ctl: number): string {
 
 function shortMsg(p: Profile, ctl: number): string {
   const x = p.ctl[ctl];
-  if (x.type === MSG_ACTION) return [`BANK ${x.a + 1}`, 'OCTAVE +', 'OCTAVE −', 'KEY NOTE', 'BLUETOOTH', `PROFILE ${x.a + 1}`, 'SCALE'][x.number] ?? '?';
+  if (x.type === MSG_ACTION) return x.number === 0 ? `BANK ${x.a + 1}` : ACTIONS[x.number] ?? '?';
   if (x.type === 0) return '—';
   return `${['', 'N', 'CC', 'PC'][x.type]} ${x.number}`;
+}
+
+function supportsModes(u: Unit) {
+  const match = u.hello?.fw.match(/^0\.8\.(\d+)$/);
+  return !u.hello || !!match && Number(match[1]) >= 6 || !!u.sim;
 }
 
 function factoryBluetoothKey(u: Unit, ctl: number) {
@@ -128,7 +99,7 @@ function drawUnit(svg: SVGSVGElement, u: Unit, ox: number, onTap: (u: Unit, ctl:
       if (pick === ACT_ROOT) {
         if (slot < 12) {
           const cur = slot === ks.root;
-          color = cur ? 5 : 1; level = cur ? 127 : 20;
+          color = cur ? 5 : ks.mask & (1 << ((slot + 12 - ks.root) % 12)) ? 1 : 0; level = 127;
           t1 = NOTE_NAMES[slot]; t2 = cur ? 'key note' : '';
         }
       } else if (pick === ACT_SCALE) {
@@ -141,21 +112,21 @@ function drawUnit(svg: SVGSVGElement, u: Unit, ox: number, onTap: (u: Unit, ctl:
         const [row, col] = padPosition(u.side, pad);
         const { note, kind } = keysNote(layer, ks.root, ks.mask, ks.octave, row, col);
         if (note >= 0) {
-          color = kind === 2 ? layer.rootColor : kind === 1 ? layer.scaleColor : layer.outColor;
-          level = kind === 2 ? 127 : kind === 1 ? 60 : 25;
+          color = flash ? 5 : 1;
+          level = flash || kind ? 127 : 16;
         }
         t1 = note >= 0 ? noteName(note) : '';
         t2 = kind === 2 ? 'root' : '';
       } else {
         const x = p.ctl[ctl];
-        color = x.a;
-        level = 40;
+        color = flash ? x.b : x.a;
+        level = flash ? 127 : 32;
         t1 = shortMsg(p, ctl);
         t2 = x.type ? `ch ${x.channel + 1}${x.mode ? ' · TOGGLE' : ''}` : '';
       }
       g.append(s('rect', { x: r.x, y: r.y, width: r.w, height: r.h, rx: 10, class: 'pad' + (flash ? ' flash' : '') }));
-      const rgb = color ? paletteRgb(color, 127) : 0;
-      const alpha = color ? 0.2 + 0.8 * (level / 127) : 0;
+      const rgb = paletteRgb(color, level);
+      const alpha = rgb ? 1 : 0;
       if (color) g.append(s('rect', { x: r.x, y: r.y, width: r.w, height: r.h, rx: 10, fill: cssColor(rgb), 'fill-opacity': alpha.toFixed(2), class: 'led' }));
       const lum = (((rgb >> 16) & 255) * 0.3 + ((rgb >> 8) & 255) * 0.59 + (rgb & 255) * 0.11) * alpha;
       const ink = lum > 140 ? ' ink-dark' : '';
@@ -213,20 +184,31 @@ function unitCard(u: Unit): HTMLElement {
   return h('div', { class: 'unit-card' + (app.cur === u.side ? ' cur' : '') }, bankLine(u), svg);
 }
 
-// the 16 colours a pad can show, as swatches (0 = off)
-function colorSelect(value: number, onChange: (v: number) => void) {
-  return h('div', { class: 'swatches' }, ...PALETTE_NAMES.map((name, i) => {
-    const b = h('button', { class: 'swatch' + (i === value ? ' on' : '') + (i === 0 ? ' off' : ''), title: name, 'aria-label': name, onclick: () => onChange(i) });
-    if (i) b.style.background = cssColor(paletteRgb(i, 127));
-    return b;
-  }));
+function colorSelect(value: number, onChange: (v: number) => void, extended: boolean, legacyLevel: number) {
+  const swatch = (name: string, code: number, level: number, selected: boolean) => {
+    const button = h('button', { class: 'swatch' + (selected ? ' on' : '') + (code === 0 ? ' off' : ''),
+      title: name, 'aria-label': name, onclick: () => onChange(code) });
+    if (code) button.style.background = cssColor(paletteRgb(code, level));
+    return button;
+  };
+  if (!extended) return h('div', { class: 'swatches' }, ...PALETTE_NAMES.map((name, i) => swatch(name, i, 127, i === value)));
+  return h('div', { class: 'palette' },
+    swatch('No color', 0, 0, !(value & 15)),
+    h('div', { class: 'palette-colors' }, ...PALETTE_NAMES.slice(1).map((name, i) =>
+      h('div', { class: 'palette-pair' }, ...[16, 32].map(base => {
+        const color = i + 1;
+        return swatch(`${t(base === 16 ? 'Dim' : 'Bright')} · ${t(name)}`, base + color, 127,
+          value === base + color || (value === color && base === (legacyLevel > 64 ? 32 : 16)));
+      })))));
 }
 
 const channelSelect = (v: number, on: (v: number) => void) => select(Array.from({ length: 16 }, (_, i) => String(i + 1)), v, on);
 
+let paletteField: 'a' | 'b' | 'c' | undefined;
+
 function controlEditor(u: Unit, ctl: number): HTMLElement {
   if (factoryBluetoothKey(u, ctl))
-    return h('p', { class: 'hint' }, 'Hold the physical Bluetooth button to switch Bluetooth on or off.');
+    return h('p', { class: 'hint' }, 'Hold Bluetooth for one second to turn it on or off, or for three seconds to switch devices.');
   const p = profileOf(u);
   const x = p.ctl[ctl];
   const edit = (fn: () => void) => { fn(); profileEdited(u); };
@@ -236,20 +218,27 @@ function controlEditor(u: Unit, ctl: number): HTMLElement {
   const kids: (Node | null)[] = [
     field('MESSAGE', segmented(types, typeIndex, (v) => edit(() => {
       x.type = knob ? (v ? 2 : 0) : v;
-      if (x.type === MSG_ACTION) { x.number = 0; x.a = freeBank(p); prepareBank(p, x.a, u.side, profileOf(app.units[1 - u.side])); showBank(u, x.a); }
+      if (x.type === MSG_ACTION) { x.number = 0; x.d = 1; x.a = freeBank(p); prepareBank(p, x.a, u.side, profileOf(app.units[1 - u.side])); showBank(u, x.a); }
     }))),
   ];
   if (x.type === MSG_ACTION) {
-    kids.push(field('ACTION', select(ACTIONS, x.number, (v) => edit(() => {
+    const actions = [0, 7, 6, 3, 1, 2, 8, 9, 10].filter(v => supportsModes(u) || v < 7);
+    if (!actions.includes(x.number)) actions.unshift(-1);
+    kids.push(field('ACTION', select(actions.map(v => v < 0 ? 'Choose an action' : ACTIONS[v]), actions.indexOf(x.number), (index) => edit(() => {
+      const v = actions[index];
+      if (v < 0) return;
       x.number = v;
+      x.d = +(v === 0);
       x.a = v === 0 ? freeBank(p) : 0;
       if (v === 0) { prepareBank(p, x.a, u.side, profileOf(app.units[1 - u.side])); showBank(u, x.a); }
     }))));
-    if (x.number === 0) kids.push(field('BANK', select(Array.from({ length: LAYERS }, (_, i) => String(i + 1)), x.a, (v) => edit(() => { x.a = v; prepareBank(p, v, u.side, profileOf(app.units[1 - u.side])); showBank(u, v); })), 'the pads switch to this bank; its pads are set up below'));
-    if (x.number === 3) kids.push(h('p', { class: 'hint' }, 'Hold the button: the three lower rows of pads are C … B, the key note is lit; tap a pad to pick it. The pad tells the app.'));
-    if (x.number === 6) kids.push(h('p', { class: 'hint' }, 'Hold the button: the 11 lowest pads are the scales (Major, Minor, Dorian, Phrygian, Lydian, Mixolydian, Locrian, Harm Minor, Pent Major, Pent Minor, Chromatic — from the bottom-left), the current one is lit; tap a pad to pick it. The pad tells the app.'));
-    if (x.number === 4) kids.push(h('p', { class: 'hint' }, 'Switches Bluetooth on and off; the button is lit while it is on.'));
-    if (x.number === 5) kids.push(field('PROFILE', select(['1', '2', '3', '4'], x.a, (v) => edit(() => { x.a = v; })), 'a bank of settings: layout, sensitivity, layers'));
+    if (supportsModes(u) && x.number !== 1 && x.number !== 2 && x.number !== 4 && x.number !== 5)
+      kids.push(field('MODE', segmented(BUTTON_MODES, x.mode, (v) => edit(() => { x.mode = v; }))));
+    if (x.number === 0) kids.push(field('BANK', select(Array.from({ length: LAYERS }, (_, i) => String(i + 1)), x.a, (v) => edit(() => {
+      x.a = v;
+      prepareBank(p, v, u.side, profileOf(app.units[1 - u.side]));
+      showBank(u, v);
+    }))));
   } else if (x.type) {
     kids.push(field('CHANNEL', channelSelect(x.channel, (v) => edit(() => { x.channel = v; }))));
     kids.push(field(x.type === 1 ? 'NOTE' : x.type === 2 ? 'CC NUMBER' : 'PROGRAM', num(x.number, 0, 127, (v) => edit(() => { x.number = v; })),
@@ -264,21 +253,27 @@ function controlEditor(u: Unit, ctl: number): HTMLElement {
     }
   }
   if (pad) {
+    const extended = supportsModes(u);
     const L = Math.floor(ctl / PADS);
-    kids.push(field('IDLE COLOR', colorSelect(x.a, (v) => edit(() => { x.a = v; }))));
-    kids.push(padLightSwitch(u, ctl));
-    kids.push(field('PRESSED COLOR', colorSelect(x.b, (v) => edit(() => { x.b = v; }))));
-    kids.push(field('HOST COLOR', colorSelect(x.c, (v) => edit(() => { x.c = v; })), 'when the app lights it'));
+    const colors = [['a', 'IDLE COLOR', 32], ['b', 'PRESSED COLOR', 127], ['c', 'HOST COLOR', 127]] as const;
+    const picked = colors.find(([key]) => key === paletteField);
+    kids.push(h('div', { class: 'pad-colors' },
+      h('div', { class: 'row' }, ...colors.map(([key, label, level]) => {
+        const color = paletteRgb(x[key], level);
+        const sample = h('span', { class: 'color-chip' + (color ? '' : ' off') });
+        if (color) sample.style.background = cssColor(color);
+        return h('button', { 'aria-expanded': String(key === paletteField), onclick: () => {
+          paletteField = key === paletteField ? undefined : key;
+          changed();
+        } }, sample, label);
+      })),
+      picked ? colorSelect(x[picked[0]], value => edit(() => { x[picked[0]] = value; }), extended, picked[2]) : null));
     kids.push(h('div', { class: 'row' },
       h('button', {
         onclick: () => edit(() => {
           for (let q = 0; q < PADS; q++) Object.assign(p.ctl[L * PADS + q], { type: x.type, channel: x.channel, mode: x.mode, a: x.a, b: x.b, c: x.c });
         }),
       }, 'APPLY TO BANK'),
-      h('button', {
-        disabled: !bankButtons(p, L).length,
-        onclick: () => edit(() => colorAsButton(p, L)),
-      }, 'COLOR AS ITS BUTTON'),
       h('button', {
         onclick: () => edit(() => {
           // numbers upwards from this pad's: bottom row first, left to right, as the unit sits
@@ -327,62 +322,39 @@ function bankButtons(p: Profile, L: number): number[] {
   return p.ctl.slice(CTL_BUTTON0, CTL_KNOB0).map((x, b) => (x.type === MSG_ACTION && x.number === 0 && x.a === L ? b : -1)).filter((b) => b >= 0);
 }
 
-// the bank takes the colour of the button that opens it: KEYS — key note full, scale notes dim,
-// notes outside the scale dark; CUSTOM — pads dim at rest, full when pressed and when the app lights them
-function colorAsButton(p: Profile, L: number) {
-  const b = bankButtons(p, L)[0];
-  if (b === undefined) return;
-  const c = BUTTON_COLORS[b];
-  const l = p.layer[L];
-  if (l.type === LAYER_KEYS) {
-    l.rootColor = c; l.scaleColor = c; l.outColor = 0; l.pressedColor = 1;
-  } else {
-    for (let q = 0; q < PADS; q++) Object.assign(p.ctl[L * PADS + q], { a: c, b: c, c });
-  }
-}
-
-function layerEditor(u: Unit, selectedPad?: number): HTMLElement {
+function layerEditor(u: Unit, keyboard = false): HTMLElement {
   const p = profileOf(u);
-  const L = u.layer;
+  const L = keyboard ? Math.max(0, p.layer.findIndex(l => l.type === LAYER_KEYS)) : u.layer;
   const l = p.layer[L];
   const edit = (fn: () => void) => { fn(); profileEdited(u); };
   const pickers = bankButtons(p, L).map((b) => BUTTON_NAMES[b]);
-  const kids: (Node | null)[] = [
+  const kids: (Node | null)[] = keyboard ? [] : [
     field('TYPE', segmented(LAYER_TYPES, l.type, (v) => edit(() => {
       if (L === 0 && v === LAYER_OFF) return;   // layer 1 always exists
       l.type = v;
     })), pickers.length ? `picked by ${pickers.join(', ')}` : L === 0 ? 'bank 1 is always there' : 'set a button to ACTION → PAD BANK to pick it'),
-    h('div', { class: 'row' },
-      h('button', { disabled: !pickers.length, onclick: () => edit(() => colorAsButton(p, L)) }, 'COLOR AS ITS BUTTON'),
-      h('span', { class: 'hint' }, pickers.length ? 'the bank takes the colour of the button that opens it' : 'no button opens this bank yet')),
     toggle('START BANK', p.startLayer === L, (v) => edit(() => { if (v) p.startLayer = L; }), 'the pads show it after power-up and profile change'),
   ];
-  if (l.type === LAYER_KEYS) {
+  if (l.type === LAYER_KEYS || keyboard) {
     const k = p.keys;
     kids.push(
       field('CHANNEL', channelSelect(l.channel, (v) => edit(() => { l.channel = v; })), 'JAMbo: MIDI → NOTES'),
       field('LAYOUT', segmented(KEYS_LAYOUTS, l.layout, (v) => edit(() => { l.layout = v; l.rowStep = v ? 3 : 4; })),
         l.layout ? 'only the notes of the scale' : 'all notes, the scale lit (as MPC)'),
-      field('ROW STEP', num(l.rowStep, 1, 12, (v) => edit(() => { l.rowStep = v; })), l.layout ? 'scale degrees per row' : 'semitones per row (4 = MPC, 5 = fourths)'),
-      field('ROOT COLOR', colorSelect(l.rootColor, (v) => edit(() => { l.rootColor = v; }))),
-      field('SCALE COLOR', colorSelect(l.scaleColor, (v) => edit(() => { l.scaleColor = v; }))),
-      field('OUT OF SCALE', colorSelect(l.outColor, (v) => edit(() => { l.outColor = v; }))),
-      field('PRESSED COLOR', colorSelect(l.pressedColor, (v) => edit(() => { l.pressedColor = v; }))),
-      selectedPad === undefined ? null : padLightSwitch(u, selectedPad),
-      h('div', { class: 'title' }, 'SCALE'),
+      h('details', {}, h('summary', {}, 'ADVANCED'),
+        field('ROW STEP', num(l.rowStep, 1, 12, (v) => edit(() => { l.rowStep = v; })), l.layout ? 'scale degrees per row' : 'semitones per row')),
       toggle('FOLLOW JAMbo', !!k.followHost, (v) => edit(() => { k.followHost = v ? 1 : 0; }), 'the app sends its scale, key note and octave'),
       field('KEY NOTE', select(NOTE_NAMES, k.root, (v) => edit(() => { k.root = v; }))),
       field('SCALE', select(SCALES.map((x) => x.name), k.scale, (v) => edit(() => { k.scale = v; }))),
-      field('OCTAVE', num(k.octave, 0, 7, (v) => edit(() => { k.octave = v; })), `lowest note ${noteName(12 * (k.octave + 1) + k.root)}`),
-      u.dev ? h('button', { onclick: () => u.dev!.setScale(k.root, SCALES[k.scale].mask, k.octave) }, 'SEND THIS SCALE TO THE PAD') : null,
+      field('OCTAVE', num(k.octave, 0, 7, (v) => edit(() => { k.octave = v; })), `lowest note ${noteName(keysNote(l, k.root, SCALES[k.scale].mask, k.octave, 3, 0).note)}`),
     );
   }
-  return h('div', { class: 'editor' }, h('div', { class: 'title' }, `${u.side === Side.LEFT ? 'LEFT CONTROLLER' : 'RIGHT CONTROLLER'} · BANK ${L + 1}`), ...kids);
+  return h('div', { class: 'editor' }, h('div', { class: 'title' }, keyboard ? 'KEYBOARD' : `BANK ${L + 1}`), ...kids);
 }
 
 function showBank(u: Unit, L: number) {
   u.layer = L;
-  if (u.dev && profileOf(u).layer[L].type !== LAYER_OFF) u.dev.setLayer(L).catch(() => undefined);
+  if (u.dev && u.hello?.active === u.editing && profileOf(u).layer[L].type !== LAYER_OFF) u.dev.setLayer(L).catch(() => undefined);
 }
 
 // which bank the drawing shows and the button that opens it (tap a bank button to show its bank)
@@ -453,24 +425,14 @@ export function layoutPage(): HTMLElement {
     ? h('p', { class: 'hint' }, 'IDENTIFY: touch a control on a pad — it lights up here. Check that the drawing matches the device.')
     : h('p', { class: 'hint' }, 'Tap a control to edit it; tap a button that opens a bank to see and set up that bank. Changes go to the pads at once; SAVE writes them to their memory.');
 
-  const sim = selUnit?.sim;
-  const simRow = sim && sel ? h('div', { class: 'row' },
-    h('span', { class: 'hint' }, 'Virtual pad:'),
-    isPad(sel.ctl) ? h('button', { onclick: () => sim.hit(sel.ctl % PADS, Math.random()) }, 'HIT') : null,
-    isKnob(sel.ctl) ? h('button', { onclick: () => sim.knob(sel.ctl - CTL_KNOB0, 1) }, 'TURN') : null,
-    isButton(sel.ctl) ? h('button', { onclick: () => sim.button(sel.ctl - CTL_BUTTON0) }, 'PRESS') : null,
-  ) : null;
-
   const edited = selUnit ?? cur;
   const editors = [
-    simRow,
     sel && selUnit && !showLayer ? controlEditor(selUnit, sel.ctl) : null,
     // the bank's settings: for its pads and for a button that opens a bank (not for a note, CC or other action)
     !sel || sel.side !== edited.side || isPad(sel.ctl) || (isButton(sel.ctl) && profileOf(edited).ctl[sel.ctl].type === MSG_ACTION && profileOf(edited).ctl[sel.ctl].number === 0)
-      ? layerEditor(edited, showLayer ? sel?.ctl : undefined) : null,
-    field(`PAD LIGHTS · ${cur.side === Side.LEFT ? 'LEFT CONTROLLER' : 'RIGHT CONTROLLER'}`, segmented(LED_MODES, profileOf(cur).ledMode, (v) => { profileOf(cur).ledMode = v; profileEdited(cur); })),
-    padBrightness(cur),
-    h('p', { class: 'hint' }, 'Who lights the pads and buttons. LOCAL: the pad itself — a pad lights while pressed. HOST: only the app (JAMbo shows the steps, mutes, the selected track). BOTH: the app, and a pressed pad flashes too. Banks with KEYS always light the scale themselves.'),
+      ? layerEditor(edited) : null,
+    sel && selUnit && isButton(sel.ctl) && profileOf(selUnit).ctl[sel.ctl].type === MSG_ACTION &&
+      profileOf(selUnit).ctl[sel.ctl].number === 7 ? layerEditor(selUnit, true) : null,
   ];
   // units side by side (wide landscape): the editors below both; stacked (phone): right under the unit edited
   const sideBySide = units.length > 1 && matchMedia(WIDE).matches;

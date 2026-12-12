@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
-  CURVES, PADS, PROFILE_BYTES, PadLightMode, SCALES, Side, defaultProfile, deserializeProfile, keysNote, pack7, packedSize, serializeProfile, unpack7, velocityLut,
+  CTL_BUTTON0, CTL_KNOB0, CURVES, MSG_ACTION, PROFILE_BYTES, SCALES, Side, defaultProfile, deserializeProfile, keysNote, pack7, packedSize, paletteRgb, serializeProfile, unpack7, velocityLut,
 } from './protocol';
 
 // written by the firmware's host tests (tests/host/run.sh)
@@ -40,16 +40,23 @@ describe('packing and round trip', () => {
     const q = deserializeProfile(serializeProfile(p))!;
     expect(q).toEqual(p);
   });
-  it('stores individual lighting across banks without changing the version or legacy controls', () => {
-    const previous = Uint8Array.from(vectors.defaultRight);
-    const profile = deserializeProfile(previous)!;
-    expect(profile.ctl.slice(0, PADS).every(pad => pad.d === PadLightMode.Inherit)).toBe(true);
-    profile.ctl[0].d = PadLightMode.Off;
-    profile.ctl[15].d = PadLightMode.On;
-    const modified = serializeProfile(profile);
-    const changed = Array.from(modified, (byte, i) => byte !== previous[i] ? i : -1).filter(index => index >= 0);
-    expect(changed).toEqual([136, 256]);
-    expect(deserializeProfile(modified)?.ctl.slice(14, 17).map(pad => pad.d))
-      .toEqual([PadLightMode.Inherit, PadLightMode.On, PadLightMode.Inherit]);
-  });
+});
+
+
+it('keeps saved MIDI assignments while migrating old Bank actions and retaining palette codes', () => {
+  const old = defaultProfile(Side.LEFT);
+  old.ctl[CTL_KNOB0].channel = 12;
+  const bank = old.ctl.slice(CTL_BUTTON0, CTL_KNOB0).find(x => x.type === MSG_ACTION)!;
+  bank.d = 0;
+  bank.mode = 0; // 0.8.5 treated Bank as latched irrespective of this field.
+  old.ctl[0].a = 2;
+  old.ctl[0].b = 34;
+  old.ctl[0].c = 0;
+  const migrated = deserializeProfile(serializeProfile(old))!;
+  expect(migrated.ctl[CTL_KNOB0].channel).toBe(12);
+  expect(migrated.ctl.slice(CTL_BUTTON0, CTL_KNOB0).find(x => x.type === MSG_ACTION)).toMatchObject({ d: 1, mode: 1 });
+  expect(migrated.ctl[0]).toMatchObject({ a: 2, b: 34, c: 0 });
+  expect(paletteRgb(0, 127)).toBe(0);
+  expect(paletteRgb(18, 127)).toBe(0x200000);
+  expect(paletteRgb(34, 16)).toBe(0xff0000);
 });

@@ -30,11 +30,6 @@ namespace {
 uint16_t panelLights;
 uint32_t padLights[jp::PADS];
 uint8_t panelDevice[jp::DEVICE_BYTES], panelProfile[jp::PROFILE_BYTES];
-constexpr uint16_t settingsKey = jp::STORE_DEVICE + jp::PROFILES + 1;
-std::vector<uint8_t> savedLights;
-bool failLightWrite = false;
-bool allowProfileSave = false;
-int noteOffs = 0;
 uint8_t radio;
 std::vector<uint8_t> panelMidi;
 }
@@ -46,39 +41,23 @@ const char *jp_device_name();
 void jp_tick(uint32_t);
 void jp_pad(int, uint16_t, uint32_t);
 void jp_buttons(uint16_t, uint32_t);
-void jp_input(int, const uint8_t *, unsigned);
-void jp_send_midi(const uint8_t *bytes, int count) {
-    panelMidi.assign(bytes, bytes + count);
-    if ((bytes[0] & 0xf0) == 0x80) ++noteOffs;
-}
+void jp_send_midi(const uint8_t *bytes, int count) { panelMidi.assign(bytes, bytes + count); }
 unsigned smcpad_hw_trs_write(const uint8_t *, unsigned count) { return count; }
 void smcpad_hw_rgb_set(uint8_t index, unsigned rgb) { padLights[index] = rgb; }
+void smcpad_hw_rgb_brightness(uint8_t) {}
 uint8_t smcpad_hw_rgb_show() { return 1; }
 void smcpad_hw_button_leds(uint16_t lights) { panelLights = lights; }
 void smcpad_hw_km_frame(uint8_t *frame) { std::memset(frame, 0xff, 16); }
 int syscfg_read(uint16_t key, void *data, uint16_t count) {
     if (key == jp::STORE_DEVICE && count == sizeof(panelDevice)) std::memcpy(data, panelDevice, count);
     else if (key == jp::STORE_DEVICE + 1 && count == sizeof(panelProfile)) std::memcpy(data, panelProfile, count);
-    else if (key == settingsKey && count == savedLights.size()) std::memcpy(data, savedLights.data(), count);
     else return -1;
     return count;
 }
-int syscfg_write(uint16_t key, void *data, uint16_t count) {
-    if (allowProfileSave && key == jp::STORE_DEVICE && count == sizeof(panelDevice)) {
-        std::memcpy(panelDevice, data, count);
-        return count;
-    }
-    if (allowProfileSave && key == jp::STORE_DEVICE + 1 && count == sizeof(panelProfile)) {
-        std::memcpy(panelProfile, data, count);
-        return count;
-    }
-    assert(key == settingsKey && count == 3);
-    if (failLightWrite) return -1;
-    const auto *bytes = static_cast<const uint8_t *>(data);
-    savedLights.assign(bytes, bytes + count);
-    return count;
-}
+int syscfg_write(uint16_t, void *, uint16_t) { assert(false); return -1; }
 int ble_smcpad_set_enabled(uint8_t enabled) { radio = enabled; return 0; }
+void ble_smcpad_switch_peer() {}
+uint8_t ble_smcpad_handoff_pending() { return 0; }
 uint8_t ble_smcpad_enabled() { return radio; }
 uint32_t ble_smcpad_connected() { return 1; }
 }
@@ -179,116 +158,11 @@ static void checkPhysicalLights(jp::Side side, uint8_t mode, uint8_t type) {
     }
 }
 
-static void checkTwoLevelLights() {
-    jp::Profile p;
-    jp::defaultProfile(p, jp::SIDE_RIGHT);
-    p.ledMode = jp::LED_HOST;
-    for (int pad = 0; pad < jp::PADS; ++pad)
-        p.ctl[pad] = {jp::MSG_NOTE, 3, uint8_t(40 + pad), jp::MODE_MOMENTARY, 0, 1, 2, 0};
-    jp::serializeProfile(p, panelProfile);
-    const auto configure = [](uint8_t enabled, uint8_t inactive, uint8_t active, uint8_t status) {
-        const uint8_t request[] = {0xf0, 0x7d, 0x4a, 0x50, jp::CMD_SET_PAD_LIGHTS, enabled, inactive, active, 0xf7};
-        jp_input(jp::Engine::PORT_BLE_CFG, request, sizeof request);
-        assert(panelMidi[4] == (jp::CMD_SET_PAD_LIGHTS | jp::REPLY) && panelMidi[5] == status);
-        jp_tick(1);
-    };
-    const auto feedback = [](int pad, uint8_t velocity) {
-        const uint8_t note[] = {0x93, uint8_t(40 + pad), velocity};
-        jp_input(pad & 1 ? jp::Engine::PORT_USB : jp::Engine::PORT_BLE_MIDI, note, sizeof note);
-        jp_tick(2);
-    };
-    const auto idle = [](uint8_t brightness) {
-        for (const auto rgb : padLights) assert(rgb == jp::paletteRgb(2, brightness));
-    };
-    jp_start(0);
-    idle(0);
-    const auto buttons = panelLights;
-    configure(1, 13, 93, jp::ST_OK);
-    idle(13);
-    for (int pad = 0; pad < jp::PADS; ++pad) {
-        feedback(pad, 60);
-        assert(padLights[pad] == jp::paletteRgb(2, 93));
-        feedback(pad, 0);
-        idle(13);
-    }
-    const uint8_t rgb[] = {0xf0, 0x7d, 0x4a, 0x50, jp::CMD_SET_RGB, 0, 12, 0, 0, 0xf7};
-    jp_input(jp::Engine::PORT_USB, rgb, sizeof rgb);
-    jp_tick(2);
-    assert(padLights[0] == jp::paletteRgb(2, 93));
-    const uint8_t clearRgb[] = {0xf0, 0x7d, 0x4a, 0x50, jp::CMD_SET_RGB, 127, 0, 0, 0, 0xf7};
-    jp_input(jp::Engine::PORT_USB, clearRgb, sizeof clearRgb);
-    jp_tick(2);
-    idle(13);
-    assert(panelLights == buttons);
-    configure(1, 44, 93, jp::ST_OK);
-    configure(1, 93, 44, jp::ST_BAD_ARGS);
-    failLightWrite = true;
-    configure(0, 44, 93, jp::ST_STORE_ERROR);
-    failLightWrite = false;
-    idle(44);
-    jp_start(0);
-    idle(44);
-    configure(0, 44, 93, jp::ST_OK);
-    idle(0);
-    feedback(0, 60);
-    assert(padLights[0] == jp::paletteRgb(2, 60));
-    jp_start(0);
-    const uint8_t hello[] = {0xf0, 0x7d, 0x4a, 0x50, jp::CMD_HELLO, 0xf7};
-    jp_input(jp::Engine::PORT_USB, hello, sizeof hello);
-    assert(panelMidi[18] == 0 && panelMidi[19] == 44 && panelMidi[20] == 93);
-    assert(panelMidi[21] == 1);
-}
-
-static void checkIndividualPadLights() {
-    jp::Profile p;
-    jp::defaultProfile(p, jp::SIDE_RIGHT);
-    p.ledMode = jp::LED_LOCAL;
-    for (int q = 0; q < jp::PADS; ++q)
-        p.ctl[q] = {jp::MSG_NOTE, 3, uint8_t(40 + q), jp::MODE_MOMENTARY, 2, 2, 0, jp::PAD_LIGHT_INHERIT};
-    p.ctl[0].d = jp::PAD_LIGHT_OFF;
-    p.ctl[1].d = jp::PAD_LIGHT_ON;
-    jp::serializeProfile(p, panelProfile);
-    savedLights = {1, 18, 96}; // inherited 0.8.5 setting
-    jp_start(0);
-    assert(padLights[0] == jp::paletteRgb(2, 32));
-    assert(padLights[1] == jp::paletteRgb(2, 18));
-    assert(padLights[2] == jp::paletteRgb(2, 18));
-    jp_pad(0, 900, 1);
-    jp_pad(0, 900, 30);
-    const int before = noteOffs;
-    p.ctl[0].d = jp::PAD_LIGHT_ON;
-    p.ctl[1].d = jp::PAD_LIGHT_OFF;
-    jp::serializeProfile(p, panelProfile);
-    std::vector<uint8_t> request = {0xf0, 0x7d, 0x4a, 0x50, jp::CMD_SET_PROFILE, 0};
-    uint8_t packed[2000];
-    const size_t size = jp::pack7(panelProfile, sizeof panelProfile, packed);
-    request.insert(request.end(), packed, packed + size);
-    request.push_back(0xf7);
-    jp_input(jp::Engine::PORT_BLE_CFG, request.data(), request.size());
-    jp_tick(31);
-    assert(noteOffs == before);
-    assert(padLights[0] == jp::paletteRgb(2, 96));
-    assert(padLights[1] == jp::paletteRgb(2, 32));
-    jp_pad(0, 0, 32);
-    assert(noteOffs == before + 1);
-    // Destroy the old flash snapshot. SAVE must recreate it from the edited profile.
-    std::memset(panelProfile, 0, sizeof panelProfile);
-    const uint8_t save[] = {0xf0, 0x7d, 0x4a, 0x50, jp::CMD_SAVE, 0xf7};
-    allowProfileSave = true;
-    jp_input(jp::Engine::PORT_USB, save, sizeof save);
-    allowProfileSave = false;
-    jp_start(0);
-    assert(padLights[0] == jp::paletteRgb(2, 18));
-    assert(padLights[1] == jp::paletteRgb(2, 32));
-}
-
 int main() {
     for (const jp::Side side : {jp::SIDE_RIGHT, jp::SIDE_LEFT})
         for (const uint8_t mode : {jp::MODE_MOMENTARY, jp::MODE_TOGGLE})
             for (const uint8_t type : {jp::MSG_NOTE, jp::MSG_CC})
                 checkPhysicalLights(side, mode, type);
-    checkTwoLevelLights();
-    checkIndividualPadLights();
 
     factory005::BluetoothPanel panel(100);
     assert(!panel.sampleDue(119));
@@ -296,14 +170,16 @@ int main() {
     assert(!panel.sampleDue(139));
     assert(panel.sampleDue(140));
 
-    for (int i = 0; i < 10; ++i) assert(!panel.toggleRequested(true));
-    for (int i = 0; i < 3; ++i) assert(!panel.toggleRequested(false));
-    for (int i = 0; i < 43; ++i) assert(!panel.toggleRequested(true)); // 3 debounce + 40 hold
-    assert(panel.toggleRequested(true));                             // 41st hold tick
-    for (int i = 0; i < 100; ++i) assert(!panel.toggleRequested(true));
-    for (int i = 0; i < 3; ++i) assert(!panel.toggleRequested(false));
-    for (int i = 0; i < 43; ++i) assert(!panel.toggleRequested(true));
-    assert(panel.toggleRequested(true));
+    using Panel = factory005::BluetoothPanel;
+    for (int i = 0; i < 10; ++i) assert(panel.sample(true) == Panel::None);
+    for (int i = 0; i < 3; ++i) assert(panel.sample(false) == Panel::None);
+    for (int i = 0; i < 50; ++i) assert(panel.sample(true) == Panel::None);
+    for (int i = 0; i < 2; ++i) assert(panel.sample(false) == Panel::None);
+    assert(panel.sample(false) == Panel::Toggle);
+    for (int i = 0; i < 149; ++i) assert(panel.sample(true) == Panel::None);
+    assert(panel.sample(true) == Panel::SwitchPeer);
+    for (int i = 0; i < 100; ++i) assert(panel.sample(true) == Panel::None);
+    for (int i = 0; i < 3; ++i) assert(panel.sample(false) == Panel::None);
 
     assert(panel.ledOn(true, false, 100));
     assert(panel.ledOn(true, false, 699));
@@ -313,6 +189,11 @@ int main() {
     assert(panel.ledOn(true, true, 1900));
     assert(!panel.ledOn(false, true, 1900));
     assert(!panel.ledOn(true, false, 1900));
+    panel.discover(2000);
+    assert(panel.ledOn(true, false, 2149));
+    assert(!panel.ledOn(true, false, 2150));
+    assert(panel.ledOn(true, true, 2160));
+    assert(panel.ledOn(true, false, 2200));
     factory005::BluetoothPanel rollover(UINT32_MAX - 400);
     assert(rollover.ledOn(true, false, 198));
     assert(!rollover.ledOn(true, false, 199));

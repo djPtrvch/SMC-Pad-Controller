@@ -2,7 +2,7 @@ import { t } from '../i18n';
 // PROFILES: four sets of settings on the device; pick, rename, copy, reset, export, import.
 import { NAME_LEN, PROFILES, cloneProfile, defaultProfile, deserializeProfile, serializeProfile } from '../protocol';
 import { changed, flushProfiles, profileEdited, report, run, unit, type Unit } from '../state';
-import { download, h, pickFile } from './dom';
+import { download, h, pickFile, segmented } from './dom';
 import { unitSwitch } from './unitswitch';
 
 async function pushProfile(u: Unit, index: number) {
@@ -13,9 +13,10 @@ async function pushProfile(u: Unit, index: number) {
 export function profilesPage(): HTMLElement {
   const u = unit();
   const active = u.hello?.active ?? 0;
-  const cards = u.profiles.map((p, i) => h('section', { class: 'card profile' + (i === u.editing ? ' editing' : '') },
+  const i = u.editing;
+  const p = u.profiles[i];
+  const card = h('section', { class: 'card profile editing' },
     h('div', { class: 'row' },
-      h('b', {}, `PROFILE ${i + 1}`),
       i === active ? h('span', { class: 'badge' }, 'ACTIVE') : h('button', {
         disabled: !u.dev,
         onclick: () => run('select', async () => {
@@ -28,7 +29,6 @@ export function profilesPage(): HTMLElement {
           }
         }),
       }, 'MAKE ACTIVE'),
-      h('button', { class: i === u.editing ? 'on' : '', onclick: () => { u.editing = i; changed(); } }, i === u.editing ? 'EDITING' : 'EDIT'),
     ),
     h('input', {
       value: p.name, maxlength: NAME_LEN, placeholder: 'name',
@@ -70,9 +70,15 @@ export function profilesPage(): HTMLElement {
         },
       }, 'IMPORT'),
     ),
-  ));
+  );
   return h('div', { class: 'page' },
     unitSwitch(),
     h('p', { class: 'hint' }, 'On the device: hold PAD BANK + KNOB BANK and tap a pad of the top row to switch profiles 1–4.'),
-    ...cards);
+    segmented(u.profiles.map((_, n) => `PROFILE ${n + 1}${n === active ? ' · ●' : ''}`), i,
+      selection => {
+        u.editing = selection;
+        u.layer = u.profiles[selection].startLayer;
+        changed();
+      }),
+    card);
 }

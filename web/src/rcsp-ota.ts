@@ -1,7 +1,7 @@
 import { connectRcsp } from './rcsp-gatt'
 import { chooseBluetoothDevice } from './device'
 import { withBleDeadline } from './ble-deadline'
-import { sameController, type LoaderIdentity } from './rcsp-loader'
+import { authorizedLoader, rememberLoader, sameController, type LoaderIdentity } from './rcsp-loader'
 import { readStock005 } from './stock-image'
 import { isDiagnosticPacket, rcspTrace, type OtaLog } from './rcsp-trace'
 import { BluetoothDevice as Peer, OTAWrapper, OtaConfig, OtaError, OtaLog as sdkLog, type OTAUpgradeCallback, type UpgradeType } from './vendor/jieli/jl_ota_2.2.0_ota.esm.js'
@@ -206,6 +206,7 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
               rejectCandidate = undefined
               validatingLoader = false
             }
+            rememberLoader(device, selected)
             resumed = true
             waitingForLoader = false
             chooseLoader(null)
@@ -223,7 +224,7 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
             return true
           }
           progress(0, true)
-          chooseLoader(async () => {
+          const manual: SelectLoader = async () => {
             if (!active || selecting || resumed) return false
             selecting = true
             try {
@@ -232,7 +233,21 @@ async function runRcsp(device: BluetoothDevice, transfer: Transfer | undefined, 
             } finally {
               selecting = false
             }
-          }, () => reject(new Error('Stopped waiting for the factory loader')))
+          }
+          const offerManual = () => {
+            if (active && !resumed) chooseLoader(manual, () => reject(new Error('Stopped waiting for the factory loader')))
+          }
+          if (!navigator.bluetooth?.getDevices) {
+            offerManual()
+          } else {
+            void withBleDeadline(1500, () => 'looking for Bluetooth permissions', () => authorizedLoader(device))
+              .then(async candidate => {
+                if (!active || !candidate) return
+                trace.stage('Connecting to the previously authorized factory loader')
+                await resume(candidate)
+              }).catch(error => log(`Automatic loader connection failed: ${String(error)}`))
+              .finally(offerManual)
+          }
         },
         onReadData: (offset, size) => {
           if (firstRead) {

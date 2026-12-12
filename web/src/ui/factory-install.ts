@@ -326,7 +326,7 @@ async function flash(selected: BluetoothDevice, image: Uint8Array, expected: str
       if (reconnecting) {
         writing = true
         percent = firmwareProgress(percent ?? 0, 100, 'prepare')
-        status = t('Choose the factory loader to continue')
+        status = t('Waiting for the Bluetooth loader')
       } else {
         // The SDK reports a separate percentage for each part.
         const preparing = !writing && type === 0 // UPGRADE_TYPE_CHECK_FILE

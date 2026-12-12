@@ -98,7 +98,9 @@ export async function saveProfiles(u: Unit) {
 }
 
 export function report(e: unknown) {
-  app.error = e instanceof Error ? e.message : String(e);
+  app.error = e instanceof Error ? e.message
+    : typeof e === 'object' && e && 'message' in e && typeof e.message === 'string' ? e.message
+    : typeof e === 'number' ? `Bluetooth or MIDI operation failed (platform code ${e})` : String(e);
   app.busy = '';
   changed();
 }

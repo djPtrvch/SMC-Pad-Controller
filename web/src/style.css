@@ -111,6 +111,13 @@ svg .small { font-size: 11px; }
 .swatch { min-height: 34px; padding: 0; border-radius: 8px; border: 2px solid rgba(128, 128, 128, .35); }
 .swatch.off { background: #111 linear-gradient(135deg, transparent 46%, #666 46%, #666 54%, transparent 54%); }
 .swatch.on { border-color: var(--fg); box-shadow: 0 0 0 2px var(--bg) inset; }
+.palette { display: flex; gap: 6px; align-items: flex-start; }
+.palette > .swatch { flex: 0 0 34px; min-height: 34px; }
+.palette-colors { display: grid; flex: 1; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 6px; }
+.palette-pair { display: grid; grid-template-columns: repeat(2, 1fr); gap: 2px; }
+.pad-colors { grid-column: 1 / -1; display: grid; gap: 8px; }
+.color-chip { display: inline-block; vertical-align: middle; width: 14px; height: 14px; margin-inline-end: 6px; border: 1px solid var(--fg); border-radius: 4px; }
+.color-chip.off { background: linear-gradient(135deg, transparent 46%, #777 46%, #777 54%, transparent 54%); }
 .editor .field:has(.swatches) { grid-column: 1 / -1; }
 .lang .seg button { min-height: 32px; min-width: 40px; font-size: 12px; padding: 0 6px; }
 .bank-line { display: flex; flex-direction: column; gap: 4px; }
