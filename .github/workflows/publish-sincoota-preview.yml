@@ -31,7 +31,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: factory005
-          run-id: 49079290772
+          run-id: 49092132318
           github-token: ${{ github.token }}
           path: factory005
       - name: Build only the web configurator with the tested firmware
@@ -60,6 +60,8 @@ jobs:
           grep -lF "SWITCH" dist/assets/*.js
           grep -lF "This CC range also matches assignments on the other controller." dist/assets/*.js
           grep -lF "Button LED" dist/assets/*.js
+          grep -lF "layout-tools" dist/assets/*.js
+          grep -lF 'button[aria-expanded=true]' dist/assets/*.css
           grep -lF "CONNECT USB" dist/assets/*.js
           grep -lF "Controller for firmware operations" dist/assets/*.js
           grep -lF "Engineering" dist/assets/*.js
@@ -73,9 +75,9 @@ jobs:
           sha256sum dist/factory005/app.bin
           cmp ../factory005/app.bin dist/factory005/app.bin
           cmp ../factory005/manifest.json dist/factory005/manifest.json
-          test "$(jq -r .version dist/factory005/manifest.json)" = 0.9.1
-          test "$(jq -r .sha256 dist/factory005/manifest.json)" = e7096583ae6739cf59b6d07571022d96a2fa063ec3893c97a7de781bb9a2a83f
-          echo 'e7096583ae6739cf59b6d07571022d96a2fa063ec3893c97a7de781bb9a2a83f  dist/factory005/app.bin' | sha256sum --check
+          test "$(jq -r .version dist/factory005/manifest.json)" = 0.9.2
+          test "$(jq -r .sha256 dist/factory005/manifest.json)" = b6266a5d456554e68f8be10d5ac00cae3b2a883fdb6be234243f9060fab0eba1
+          echo 'b6266a5d456554e68f8be10d5ac00cae3b2a883fdb6be234243f9060fab0eba1  dist/factory005/app.bin' | sha256sum --check
       - name: Verify the stable files and add the test route
         run: |
           set -euo pipefail
