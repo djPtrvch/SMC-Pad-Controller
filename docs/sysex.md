@@ -15,12 +15,12 @@ Implementations: firmware/JamboPad/jp_engine.cpp, web/src/protocol.ts.
 | 05 | SELECT | p | status, p — saved at once |
 | 06 | SET_SIDE | 0 RIGHT, 1 LEFT | status, side — saved at once; profiles stay (FACTORY_RESET rebuilds them for the side) |
 | 07 | MONITOR | 0/1 | status — events 60 and 61 while on |
-| 08 | SET_RGB | pad, r, g, b (0..127) | none — direct feedback RGB; 0.8.7 honours the pad’s feedback colour being OFF; pad 127 clears all |
+| 08 | SET_RGB | legacy: pad, r, g, b (0..127); Factory 005: target, 0, 0, 0, palette | none — legacy: direct RGB, pad 127 clears overrides. Factory 005: direct LED test and trace (see diagnostics below) |
 | 09 | BOOTLOADER | — | status, then the device restarts into DFU (USB 1209:0002) |
 | 0A | FACTORY_RESET | — | status — 4 default profiles for the side, profile 1 active |
 | 0B | IDENTIFY | 0/1 | status — while on, controls send event 62 instead of MIDI |
 | 0C | SET_SCALE | root 0–11, mask bits 0–6, mask bits 7–11, octave 0–7 (127 keep) | none — from the app; used by KEYS layers when the profile follows the app |
-| 0D | SET_MIDI_OUT | thru (0 OFF, 1 CLOCK, 2 ALL, 3 NOTES, 4 CLOCK ONLY), controls 0/1 | status — saved at once |
+| 0D | SET_MIDI_OUT | thru (0 DIRECT, 1 CLOCK + DIRECT, 2 ALL, 3 NOTES, 4 CLOCK ONLY), controls 0/1 | status — saved at once in device settings, independent of the active profile |
 | 0E | SET_LAYER | bank 0–9 | status — the pads show this layer (not OFF layers) |
 | 0F | SET_BLUETOOTH | 0/1 | status (sent before switching: off drops a Bluetooth connection) — saved |
 | 11 | DIN_OUT | MIDI bytes, packed (see Packing) | none — firmware 0.7.0 and later; see MIDI OUT |
@@ -112,12 +112,12 @@ DIN_OUT is `F0 7D 4A 50 11 <packed MIDI bytes> F7` (see Packing). It sends whole
 
 ## Bluetooth
 
-Named JAMboPAD L / JAMboPAD R (by side). BLE-MIDI (standard service 03B80E5A-…; open-smc-pad's library: no SysEx) and a settings service for the configurator (Web Bluetooth):
+Each side exposes a BLE-MIDI port and a Web Bluetooth settings service. Factory 005 streams SysEx over BLE-MIDI, including `DIN_OUT` and controller state. The legacy Arduino/open-smc-pad BLE-MIDI library does not carry SysEx. The configurator uses the separate settings service:
 
 - service 4a50c0f1-0b1e-4d1a-9a7d-7d4a50000001, characteristic 4a50c0f1-0b1e-4d1a-9a7d-7d4a50000002 (write, write without response, notify);
 - the same SysEx as over USB, as plain bytes in pieces of up to 20 bytes both ways (fits any ATT MTU).
 
-Firmware is written over USB only (the bootloader is USB DFU).
+Factory 005 supports Bluetooth OTA through the factory loader and the test configurator. The legacy USB bootloader uses DFU.
 
 ## Состояние JAMbo для специальных режимов, 0.8.6
 
