@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
-  CTL_BUTTON0, CTL_KNOB0, CURVES, MSG_ACTION, PROFILE_BYTES, SCALES, Side, defaultProfile, deserializeProfile, keysNote, pack7, packedSize, paletteRgb, serializeProfile, unpack7, velocityLut,
+  ACT_SEQ, CTL_BUTTON0, CTL_KNOB0, CURVES, MSG_ACTION, PROFILE_BYTES, SCALES, Side, defaultProfile, deserializeProfile, keysNote, pack7, packedSize, paletteRgb, serializeProfile, unpack7, velocityLut,
 } from './protocol';
 
 // written by the firmware's host tests (tests/host/run.sh)
@@ -42,6 +42,19 @@ describe('packing and round trip', () => {
   });
 });
 
+
+it('migrates explicit dim swatches while keeping off and saving Switch only for mode actions', () => {
+  const p = defaultProfile(Side.LEFT);
+  Object.assign(p.ctl[0], { a: 18, b: 23, c: 16 });
+  p.ctl[1].c = 27;
+  Object.assign(p.ctl[CTL_BUTTON0 + 3], { type: MSG_ACTION, number: ACT_SEQ, mode: 2 });
+  Object.assign(p.ctl[CTL_BUTTON0 + 4], { type: 2, mode: 2 });
+  const q = deserializeProfile(serializeProfile(p))!;
+  expect(q.ctl[0]).toMatchObject({ a: 34, b: 39, c: 0 });
+  expect(q.ctl[1].c).toBe(43);
+  expect(q.ctl[CTL_BUTTON0 + 3].mode).toBe(2);
+  expect(q.ctl[CTL_BUTTON0 + 4].mode).toBe(0);
+});
 
 it('keeps saved MIDI assignments while migrating old Bank actions and retaining palette codes', () => {
   const old = defaultProfile(Side.LEFT);

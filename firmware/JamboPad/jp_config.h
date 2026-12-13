@@ -9,7 +9,7 @@ namespace jp {
 
 // Factory OTA builds have a distinct version from the open-smc-pad DFU build.
 #ifdef JAMBO_FACTORY_005
-static const uint8_t FW_MAJOR = 0, FW_MINOR = 9, FW_PATCH = 0;
+static const uint8_t FW_MAJOR = 0, FW_MINOR = 9, FW_PATCH = 1;
 #else
 static const uint8_t FW_MAJOR = 0, FW_MINOR = 7, FW_PATCH = 0;
 #endif
@@ -35,7 +35,10 @@ enum MsgType : uint8_t { MSG_OFF = 0, MSG_NOTE = 1, MSG_CC = 2, MSG_PC = 3, MSG_
 // BLUETOOTH: Bluetooth on / off. PROFILE: a = profile (bank) 0..3.
 // SCALE: while held, the 11 lowest pads pick the scale (JAMbo's list, from the bottom-left)
 enum Action : uint8_t { ACT_LAYER = 0, ACT_OCT_UP = 1, ACT_OCT_DOWN = 2, ACT_ROOT = 3, ACT_BLUETOOTH = 4, ACT_PROFILE = 5, ACT_SCALE = 6, ACT_KEYS, ACT_SEQ, ACT_MUTE, ACT_TRACKS, ACT_COUNT };
-enum ButtonMode : uint8_t { MODE_MOMENTARY = 0, MODE_TOGGLE = 1 };
+enum ButtonMode : uint8_t { MODE_MOMENTARY = 0, MODE_TOGGLE = 1, MODE_SWITCH = 2 };
+inline bool isPadModeAction(uint8_t action) {
+    return action == ACT_LAYER || action == ACT_ROOT || (action >= ACT_SCALE && action < ACT_COUNT);
+}
 enum KnobMode : uint8_t { KNOB_ABS = 0, KNOB_REL64 = 1, KNOB_REL2C = 2, KNOB_RELSIGN = 3 };
 enum Curve : uint8_t {
     CURVE_LINEAR = 0, CURVE_SOFT, CURVE_HARD, CURVE_EXP, CURVE_LOG, CURVE_SCURVE, CURVE_FIXED, CURVE_CUSTOM,

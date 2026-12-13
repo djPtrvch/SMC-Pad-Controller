@@ -189,13 +189,24 @@ void Engine::applyMode() {
 }
 
 void Engine::modeButton(int button, bool down) {
+    const Profile &p = prof[dev.active];
+    const uint8_t behavior = p.ctl[CTL_BUTTON0 + button].mode;
     int index = 0;
     while (index < modeDepth && modeButtons[index] != button) ++index;
-    if (index < modeDepth) {
+    if (behavior == MODE_SWITCH) {
+        if (!down || (index < modeDepth && index == modeDepth - 1)) return;
+        int held = 0;
+        for (int i = 0; i < modeDepth; ++i)
+            if (p.ctl[CTL_BUTTON0 + modeButtons[i]].mode == MODE_MOMENTARY)
+                modeButtons[held++] = modeButtons[i];
+        modeDepth = held;
+        modeButtons[modeDepth++] = button;
+    } else if (index < modeDepth) {
+        if (down && behavior == MODE_MOMENTARY) return;
         memmove(modeButtons + index, modeButtons + index + 1, --modeDepth - index);
     } else {
         if (!down) return;
-        modeButtons[modeDepth++] = (int8_t)button;
+        modeButtons[modeDepth++] = button;
     }
     applyMode();
 }
@@ -450,7 +461,7 @@ void Engine::scanButton(int button, bool down, uint32_t nowMs) {
 void Engine::buttonEvent(int button, bool down, uint32_t nowMs) {
 #endif
     (void)nowMs;
-    if (button < 0 || button >= BUTTONS) return;
+    if (button < 0 || button >= BUTTONS || btnDown[button] == down) return;
     btnDown[button] = down;
     ledDirty = true;
     checkMenu();
@@ -461,7 +472,8 @@ void Engine::buttonEvent(int button, bool down, uint32_t nowMs) {
     }
     if (!down) {
         const Control &x = prof[dev.active].ctl[ctl];
-        if (x.type == MSG_ACTION && x.mode == MODE_MOMENTARY) modeButton(button, false);
+        if (x.type == MSG_ACTION && isPadModeAction(x.number) && x.mode == MODE_MOMENTARY)
+            modeButton(button, false);
     }
     if (identify) {
         uint8_t ev[3] = {1, (uint8_t)button, (uint8_t)(down ? 127 : 0)};
@@ -473,7 +485,7 @@ void Engine::buttonEvent(int button, bool down, uint32_t nowMs) {
 #endif
     const Control &x = prof[dev.active].ctl[ctl];
     if (x.type == MSG_ACTION) {
-        if (x.number == ACT_LAYER || x.number == ACT_ROOT || x.number >= ACT_SCALE) {
+        if (isPadModeAction(x.number)) {
             if (down) modeButton(button, true);
         } else if (down) {
             buttonAction(x);
@@ -836,6 +848,7 @@ void Engine::handleSysex(const uint8_t *m, int len, Port port) {
             }
             diagPad = pl[0] <= PADS ? pl[0] : 127;
             diagColor = paletteRgb(pl[4], 127);
+            forcePadFrame = true;
             diagUntil = clockMs + 12000;
 #else
             if (n < 4) break;
@@ -1010,7 +1023,13 @@ void Engine::updateLeds() {
     ledDirty = false;
     const Profile &p = prof[dev.active];
     for (int pad = 0; pad < PADS; pad++) hal.padRgb(pad, padColor(pad));
-    hal.padShow();
+#ifdef JAMBO_FACTORY_005
+    // Keep the all-white power limit fixed across sequencer frames.
+    hal.padShow(padMode == ACT_SEQ && !menu && diagPad == 127, forcePadFrame);
+    forcePadFrame = false;
+#else
+    hal.padShow(false, false);
+#endif
     for (int b = 0; b < BUTTONS; b++) {
         int ctl = CTL_BUTTON0 + b;
         const Control &x = p.ctl[ctl];

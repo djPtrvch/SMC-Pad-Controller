@@ -61,7 +61,7 @@ public:
         smcpad_gpio_write(DIN_PIN, 1);              // idle high
     }
     void padRgb(int pad, uint32_t rgb) override { SMCPad.padColor(pad, rgb); }
-    void padShow() override { SMCPad.show(); }
+    void padShow(bool, bool) override { SMCPad.show(); }
     void buttonLed(int b, bool on) override { SMCPad.buttonLed(b, on); }
     int storeRead(int key, void *buf, int len) override { return smcpad_store_read(key, buf, len); }
     int storeWrite(int key, const void *buf, int len) override { return smcpad_store_write(key, buf, len); }

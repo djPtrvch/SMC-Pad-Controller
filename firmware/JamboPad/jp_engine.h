@@ -11,7 +11,7 @@ public:
     virtual void midiOut(const uint8_t *msg, int len) = 0;      // USB: one complete MIDI message
     virtual void dinOut(const uint8_t *msg, int len) = 0;       // 3.5 mm MIDI OUT: raw bytes
     virtual void padRgb(int pad, uint32_t rgb) = 0;             // shown by padShow()
-    virtual void padShow() = 0;
+    virtual void padShow(bool, bool) = 0;
     virtual void buttonLed(int button, bool on) = 0;
     virtual int storeRead(int key, void *buf, int len) = 0;     // bytes read, <= 0: none
     virtual int storeWrite(int key, const void *buf, int len) = 0;
@@ -118,6 +118,7 @@ private:
 #ifdef JAMBO_FACTORY_005
     uint32_t diagColor = 0, diagUntil = 0, traceUntil = 0, clockMs = 0;
     uint8_t diagPad = 127, traceMidi[4] = {};
+    bool forcePadFrame = false;
     Port tracePort = PORTS;
     void trace(uint8_t kind, int index, int logical, int value);
     void padEdge(int pad, uint8_t vel, uint32_t now);

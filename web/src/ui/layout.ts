@@ -1,7 +1,7 @@
 // LAYOUT: both units as they sit side by side (the left one turned by 180°), pad layers,
 // and the editors of a control, a layer and the KEYS scale.
 import {
-  ACTIONS, ACT_KEYS, ACT_LAYER, ACT_MUTE, ACT_ROOT, ACT_SCALE, ACT_SEQ, ACT_TRACKS, BUTTONS, BUTTON_MODES, BUTTON_NAMES, CTL_BUTTON0, CTL_KNOB0, KEYS_LAYOUTS, KNOB_MODES, LAYERS, LAYER_CUSTOM, LAYER_KEYS, LAYER_OFF,
+  ACTIONS, ACT_KEYS, ACT_LAYER, ACT_MUTE, ACT_ROOT, ACT_SCALE, ACT_SEQ, ACT_TRACKS, BUTTONS, BUTTON_MODES, PAD_MODE_BEHAVIORS, isPadModeAction, BUTTON_NAMES, CTL_BUTTON0, CTL_KNOB0, KEYS_LAYOUTS, KNOB_MODES, LAYERS, LAYER_CUSTOM, LAYER_KEYS, LAYER_OFF,
   firmwareAtLeast, DIM_LED, SPECIAL_MODES, specialMapping, setSpecialMapping, LAYER_TYPES, MSG_ACTION, MSG_TYPES, NOTE_NAMES, PADS, PALETTE_NAMES, Profile, SCALES, Side, cssColor, isButton, isKnob,
   isPad, keysNote, knobPosition, noteName, padAt, padPosition, paletteRgb,
 } from '../protocol';
@@ -54,6 +54,10 @@ function shortMsg(p: Profile, ctl: number): string {
 
 function supportsModes(u: Unit) {
   return !u.hello || !!u.sim || firmwareAtLeast(u.hello.fw, 8, 6);
+}
+
+function supportsSwitch(u: Unit) {
+  return !u.hello || !!u.sim || firmwareAtLeast(u.hello.fw, 9, 1);
 }
 
 function padGridSlot(unit: Unit, row: number, col: number) {
@@ -206,22 +210,15 @@ function unitCard(u: Unit): HTMLElement {
   return h('div', { class: 'unit-card' + (app.cur === u.side ? ' cur' : '') }, bankLine(u), svg);
 }
 
-function colorSelect(value: number, onChange: (v: number) => void, extended: boolean, legacyLevel: number) {
-  const swatch = (name: string, code: number, level: number, selected: boolean) => {
-    const button = h('button', { class: 'swatch' + (selected ? ' on' : '') + (code === 0 ? ' off' : ''),
-      title: name, 'aria-label': name, onclick: () => onChange(code) });
-    if (code) button.style.background = cssColor(paletteRgb(code, level));
+function colorSelect(value: number, onChange: (v: number) => void, extended: boolean) {
+  return h('div', { class: 'swatches' }, ...PALETTE_NAMES.map((name, hue) => {
+    const code = hue && extended ? 32 + hue : hue;
+    const label = hue ? name : 'No color';
+    const button = h('button', { class: 'swatch' + ((value & 15) === hue ? ' on' : '') + (hue ? '' : ' off'),
+      title: label, 'aria-label': label, onclick: () => onChange(code) });
+    if (hue) button.style.background = cssColor(paletteRgb(code, 127));
     return button;
-  };
-  if (!extended) return h('div', { class: 'swatches' }, ...PALETTE_NAMES.map((name, i) => swatch(name, i, 127, i === value)));
-  return h('div', { class: 'palette' },
-    swatch('No color', 0, 0, !(value & 15)),
-    h('div', { class: 'palette-colors' }, ...PALETTE_NAMES.slice(1).map((name, i) =>
-      h('div', { class: 'palette-pair' }, ...[16, 32].map(base => {
-        const color = i + 1;
-        return swatch(`${t(base === 16 ? 'Dim' : 'Bright')} · ${t(name)}`, base + color, 127,
-          value === base + color || (value === color && base === (legacyLevel > 64 ? 32 : 16)));
-      })))));
+  }));
 }
 
 const channelSelect = (v: number, on: (v: number) => void) => select(Array.from({ length: 16 }, (_, i) => String(i + 1)), v, on);
@@ -230,7 +227,7 @@ function specialEditor(u: Unit, ctl: number, action: number) {
   const profile = profileOf(u);
   const { channel, firstCC } = specialMapping(profile, u.side, action);
   const other = app.units[1 - u.side];
-  const hasConflict = (ch: number, cc: number) => [u, other].some(unit => {
+  const hasConflict = (unit: Unit, ch: number, cc: number) => {
     const p = profileOf(unit);
     const overlaps = (otherCh: number, from: number, to: number) => ch === otherCh && from < cc + PADS && to >= cc;
     return SPECIAL_MODES.some(mode => {
@@ -239,9 +236,9 @@ function specialEditor(u: Unit, ctl: number, action: number) {
       return overlaps(m.channel, m.firstCC, m.firstCC + PADS - 1);
     }) || p.ctl.some((x, i) => x.type === 2 &&
       (!isPad(i) || p.layer[Math.floor(i / PADS)].type === LAYER_CUSTOM) && overlaps(x.channel, x.number, x.number));
-  });
+  };
   const change = (ch: number, cc: number) => {
-    if (hasConflict(ch, cc)) {
+    if (hasConflict(u, ch, cc)) {
       report(new Error(t('This CC range overlaps another assignment.')));
       return;
     }
@@ -256,7 +253,9 @@ function specialEditor(u: Unit, ctl: number, action: number) {
   return [
     useCC ? field('CHANNEL', channelSelect(channel, ch => change(ch, firstCC))) : null,
     useCC ? field('FIRST CC', num(firstCC, 0, 112, cc => change(channel, cc)), `CC ${firstCC}–${firstCC + PADS - 1}`) : null,
-    useCC && hasConflict(channel, firstCC) ? h('p', { class: 'hint' }, 'This CC range overlaps another assignment.') : null,
+    useCC && hasConflict(u, channel, firstCC) ? h('p', { class: 'hint' }, 'This CC range overlaps another assignment.') : null,
+    useCC && hasConflict(other, channel, firstCC)
+      ? h('p', { class: 'hint' }, 'This CC range also matches assignments on the other controller.') : null,
     pad ? h('p', { class: 'hint' }, `${pad.label} · ${t('CHANNEL')} ${pad.channel} · ${pad.type} ${pad.number}`) : null,
   ];
 }
@@ -275,6 +274,7 @@ function controlEditor(u: Unit, ctl: number): HTMLElement {
   const kids: (Node | null)[] = [
     field('MESSAGE', segmented(types, typeIndex, (v) => edit(() => {
       x.type = knob ? (v ? 2 : 0) : v;
+      if (button && x.type !== MSG_ACTION && x.mode > 1) x.mode = 0;
       if (x.type === MSG_ACTION) { x.number = 0; x.d = 1; x.a = freeBank(p); prepareBank(p, x.a, u.side, profileOf(app.units[1 - u.side])); }
     }))),
   ];
@@ -285,14 +285,16 @@ function controlEditor(u: Unit, ctl: number): HTMLElement {
       const v = actions[index];
       if (v < 0) return;
       x.number = v;
+      if (!isPadModeAction(v) && x.mode > 1) x.mode = 0;
       inspectedPad = undefined;
       x.d = +(v === 0);
       x.a = v === 0 ? freeBank(p) : 0;
       if (v === 0) { prepareBank(p, x.a, u.side, profileOf(app.units[1 - u.side])); }
     }))));
     if (x.number >= ACT_SEQ && x.number <= ACT_TRACKS) kids.push(...specialEditor(u, ctl, x.number));
-    if (supportsModes(u) && x.number !== 1 && x.number !== 2 && x.number !== 4 && x.number !== 5)
-      kids.push(field('MODE', segmented(BUTTON_MODES, x.mode, (v) => edit(() => { x.mode = v; }))));
+    if (supportsModes(u) && isPadModeAction(x.number))
+      kids.push(field('MODE', segmented(supportsSwitch(u) ? PAD_MODE_BEHAVIORS : BUTTON_MODES, x.mode,
+        (v) => edit(() => { x.mode = v; }))));
     if (x.number === 0) kids.push(field('BANK', select(Array.from({ length: LAYERS }, (_, i) => String(i + 1)), x.a, (v) => edit(() => {
       x.a = v;
       prepareBank(p, v, u.side, profileOf(app.units[1 - u.side]));
@@ -310,7 +312,7 @@ function controlEditor(u: Unit, ctl: number): HTMLElement {
       kids.push(field('MODE', segmented(BUTTON_MODES, x.mode, (v) => edit(() => { x.mode = v; }))));
     }
   }
-  if (button && x.type !== MSG_ACTION && (!u.hello || u.sim || Number(u.hello.fw.split('.')[2]) >= 7)) {
+  if (button && x.type !== MSG_ACTION && (!u.hello || u.sim || firmwareAtLeast(u.hello.fw, 8, 7))) {
     const lamps = [['IDLE COLOR', 2, false], ['PRESSED COLOR', 4, true], ['HOST COLOR', 8, true]] as const;
     kids.push(...lamps.map(([label, flag, inverted]) => field(label,
       select(['No color', 'Button LED'], Number(Boolean(x.d & flag) !== inverted), v => edit(() => {
@@ -332,7 +334,7 @@ function controlEditor(u: Unit, ctl: number): HTMLElement {
           changed();
         } }, sample, label);
       })),
-      picked ? colorSelect(x[picked[0]], value => edit(() => { x[picked[0]] = value; }), extended, picked[2]) : null));
+      picked ? colorSelect(x[picked[0]], value => edit(() => { x[picked[0]] = value; }), extended) : null));
     kids.push(h('div', { class: 'row' },
       h('button', {
         onclick: () => edit(() => {

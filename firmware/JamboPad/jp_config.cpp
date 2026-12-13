@@ -52,6 +52,14 @@ int keysNote(const Layer &l, int root, uint16_t mask, int octave, int row, int c
 
 // ------------------------------------------------------------------ byte layout
 
+// These records are entirely byte fields in wire order and must stay packed.
+static_assert(sizeof(Layer) == 8 && sizeof(Control) == 8 && sizeof(Keys) == 4,
+              "profile wire record size");
+static constexpr size_t PROFILE_RECORDS_AT = offsetof(Profile, layer);
+static constexpr size_t PROFILE_RECORD_BYTES = LAYERS * 8 + CONTROLS * 8 + 6;
+static_assert(offsetof(Profile, keys) + sizeof(Keys) == PROFILE_RECORDS_AT + PROFILE_RECORD_BYTES,
+              "profile byte records must be contiguous");
+
 void serializeProfile(const Profile &p, uint8_t *o) {
     int i = 0;
     o[i++] = FORMAT_VERSION;
@@ -65,24 +73,12 @@ void serializeProfile(const Profile &p, uint8_t *o) {
     o[i++] = s.velMin;
     o[i++] = s.velMax;
     o[i++] = s.fixedVelocity;
-    for (int k = 0; k < 5; k++) o[i++] = s.custom[k];
+    memcpy(o + i, s.custom, sizeof s.custom); i += sizeof s.custom;
     o[i++] = s.atMode;
     o[i++] = s.atThreshold & 0xFF;  o[i++] = s.atThreshold >> 8;
     o[i++] = s.atIntervalMs;
-    for (int k = 0; k < PADS; k++) o[i++] = s.padGain[k];
-    for (int L = 0; L < LAYERS; L++) {
-        const Layer &l = p.layer[L];
-        o[i++] = l.type; o[i++] = l.channel; o[i++] = l.layout; o[i++] = l.rowStep;
-        o[i++] = l.rootColor; o[i++] = l.scaleColor; o[i++] = l.outColor; o[i++] = l.pressedColor;
-    }
-    for (int c = 0; c < CONTROLS; c++) {
-        const Control &x = p.ctl[c];
-        o[i++] = x.type; o[i++] = x.channel; o[i++] = x.number; o[i++] = x.mode;
-        o[i++] = x.a; o[i++] = x.b; o[i++] = x.c; o[i++] = x.d;
-    }
-    o[i++] = p.ledMode;
-    o[i++] = p.startLayer;
-    o[i++] = p.keys.root; o[i++] = p.keys.scale; o[i++] = p.keys.octave; o[i++] = p.keys.followHost;
+    memcpy(o + i, s.padGain, sizeof s.padGain); i += sizeof s.padGain;
+    memcpy(o + i, reinterpret_cast<const uint8_t *>(&p) + PROFILE_RECORDS_AT, PROFILE_RECORD_BYTES);
 }
 
 bool deserializeProfile(const uint8_t *in, Profile &p) {
@@ -98,24 +94,12 @@ bool deserializeProfile(const uint8_t *in, Profile &p) {
     s.velMin = in[i++];
     s.velMax = in[i++];
     s.fixedVelocity = in[i++];
-    for (int k = 0; k < 5; k++) s.custom[k] = in[i++];
+    memcpy(s.custom, in + i, sizeof s.custom); i += sizeof s.custom;
     s.atMode = in[i++];
     s.atThreshold = in[i] | in[i + 1] << 8; i += 2;
     s.atIntervalMs = in[i++];
-    for (int k = 0; k < PADS; k++) s.padGain[k] = in[i++];
-    for (int L = 0; L < LAYERS; L++) {
-        Layer &l = p.layer[L];
-        l.type = in[i++]; l.channel = in[i++]; l.layout = in[i++]; l.rowStep = in[i++];
-        l.rootColor = in[i++]; l.scaleColor = in[i++]; l.outColor = in[i++]; l.pressedColor = in[i++];
-    }
-    for (int c = 0; c < CONTROLS; c++) {
-        Control &x = p.ctl[c];
-        x.type = in[i++]; x.channel = in[i++]; x.number = in[i++]; x.mode = in[i++];
-        x.a = in[i++]; x.b = in[i++]; x.c = in[i++]; x.d = in[i++];
-    }
-    p.ledMode = in[i++];
-    p.startLayer = in[i++];
-    p.keys.root = in[i++]; p.keys.scale = in[i++]; p.keys.octave = in[i++]; p.keys.followHost = in[i++];
+    memcpy(s.padGain, in + i, sizeof s.padGain); i += sizeof s.padGain;
+    memcpy(reinterpret_cast<uint8_t *>(&p) + PROFILE_RECORDS_AT, in + i, PROFILE_RECORD_BYTES);
     sanitize(p);
     return true;
 }
@@ -138,6 +122,12 @@ bool deserializeDevice(const uint8_t *in, Device &d) {
     d.ble = in[5] & 1;
     d.sideAssigned = in[5] & 2;
     return true;
+}
+
+static uint8_t migratePadColor(uint8_t color) {
+    color %= 48;
+    if (!(color & 15)) return 0;
+    return color < 16 ? color : 32 | (color & 15);
 }
 
 void sanitize(Profile &p) {
@@ -186,7 +176,6 @@ void sanitize(Profile &p) {
             x.d = 0;
         } else if (c >= CTL_BUTTON0) {
             if (x.type > MSG_ACTION) x.type = MSG_OFF;
-            if (x.mode > MODE_TOGGLE) x.mode = MODE_MOMENTARY;
             if (x.type == MSG_ACTION) {
                 if (x.number >= ACT_COUNT) x.number = ACT_LAYER;
                 int most = x.number == ACT_PROFILE ? PROFILES : LAYERS;
@@ -194,14 +183,20 @@ void sanitize(Profile &p) {
             } else {
                 x.a = 0;
             }
-            const bool bank = x.type == MSG_ACTION && x.number == ACT_LAYER;
+            const bool action = x.type == MSG_ACTION;
+            if (x.mode > (action && isPadModeAction(x.number) ? MODE_SWITCH : MODE_TOGGLE))
+                x.mode = MODE_MOMENTARY;
+            const bool bank = action && x.number == ACT_LAYER;
             if (bank && !x.d) x.mode = MODE_TOGGLE;  // 0.8.5 Bank was always latched
             x.d = x.type == MSG_ACTION ? (uint8_t)bank : x.d & 14;
             x.b = x.c = 0;
         } else {
             if (x.type > MSG_PC) x.type = MSG_OFF;
             if (x.mode > MODE_TOGGLE) x.mode = MODE_MOMENTARY;
-            x.a %= 48; x.b %= 48; x.c %= 48; x.d = 0;
+            x.a = migratePadColor(x.a);
+            x.b = migratePadColor(x.b);
+            x.c = migratePadColor(x.c);
+            x.d = 0;
         }
     }
     if (p.ledMode > LED_BOTH) p.ledMode = LED_BOTH;

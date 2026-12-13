@@ -32,6 +32,9 @@ export const SCALES: { name: string; short: string; mask: number }[] = [
   ['Pent Minor', 'PMin', [0, 3, 5, 7, 10]], ['Chromatic', 'Chr', [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]],
 ].map(([name, short, steps]) => ({ name: name as string, short: short as string, mask: (steps as number[]).reduce((m, k) => m | (1 << k), 0) }));
 export const BUTTON_MODES = ['MOMENTARY', 'TOGGLE'] as const;
+export const PAD_MODE_BEHAVIORS = [...BUTTON_MODES, 'SWITCH'] as const;
+export const isPadModeAction = (action: number) =>
+  action === ACT_LAYER || action === ACT_ROOT || (action >= ACT_SCALE && action < ACTIONS.length);
 export const KNOB_MODES = ['ABSOLUTE', 'REL OFFSET 64', "REL 2'S COMPL.", 'REL SIGNED BIT'] as const;
 export const CURVES = ['LINEAR', 'SOFT', 'HARD', 'EXP', 'LOG', 'S-CURVE', 'FIXED', 'CUSTOM'] as const;
 export const CURVE_FIXED = 6, CURVE_CUSTOM = 7;
@@ -116,6 +119,12 @@ export function deserializeProfile(b: Uint8Array): Profile | null {
   return p;
 }
 
+function migratePadColor(color: number): number {
+  color %= 48;
+  const hue = color & 15;
+  return !hue ? 0 : color < 16 ? color : 32 | hue;
+}
+
 // the same ranges as jp::sanitize
 export function sanitize(p: Profile): void {
   p.name = p.name.replace(/[^\x20-\x7e]/g, '_').slice(0, NAME_LEN);
@@ -151,13 +160,13 @@ export function sanitize(p: Profile): void {
       x.a &= 127; x.b &= 127; x.c = clamp(x.c, 1, 16); x.d = 0;
     } else if (isButton(c)) {
       if (x.type > MSG_ACTION) x.type = 0;
-      if (x.mode > 1) x.mode = 0;
       if (x.type === MSG_ACTION) {
         if (x.number >= ACTIONS.length) x.number = 0;
         x.a = x.a < (x.number === 5 ? PROFILES : LAYERS) ? x.a : 0;
       } else {
         x.a = 0;
       }
+      if (x.mode > (x.type === MSG_ACTION && isPadModeAction(x.number) ? 2 : 1)) x.mode = 0;
       const bank = x.type === MSG_ACTION && x.number === 0;
       if (bank && !x.d) x.mode = 1;
       x.d = x.type === MSG_ACTION ? +bank : x.d & 14;
@@ -165,7 +174,7 @@ export function sanitize(p: Profile): void {
     } else {
       if (x.type > 3) x.type = 0;
       if (x.mode > 1) x.mode = 0;
-      x.a %= 48; x.b %= 48; x.c %= 48; x.d = 0;
+      x.a = migratePadColor(x.a); x.b = migratePadColor(x.b); x.c = migratePadColor(x.c); x.d = 0;
     }
   });
   if (p.ledMode > 2) p.ledMode = 2;

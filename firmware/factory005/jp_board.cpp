@@ -15,6 +15,7 @@ void jp_send_midi(const uint8_t *, int);
 unsigned smcpad_hw_trs_write(const uint8_t *, unsigned);
 void smcpad_hw_rgb_set(uint8_t, unsigned);
 uint8_t smcpad_hw_rgb_show();
+void smcpad_hw_rgb_refresh();
 void smcpad_hw_button_leds(uint16_t);
 void smcpad_hw_km_frame(uint8_t *);
 int syscfg_read(uint16_t, void *, uint16_t);
@@ -44,15 +45,21 @@ public:
     void midiOut(const uint8_t *m, int n) override { jp_send_midi(m, n); }
     void dinOut(const uint8_t *m, int n) override { smcpad_hw_trs_write(m, n); }
     unsigned rgbLoad = 0;
+    bool sequencer = false;
     void padRgb(int p, uint32_t rgb) override {
         if (p == 0) rgbLoad = 0;
         rgbLoad += (rgb >> 16) + ((rgb >> 8) & 255) + (rgb & 255);
         smcpad_hw_rgb_set(p, rgb);
     }
-    void padShow() override {
+    void padShow(bool seq, bool force) override {
+        sequencer = seq;
+        if (force) smcpad_hw_rgb_refresh();
+        dirty = true;
+    }
+    void flushPads() {
         // Increase peak intensity while staying within the old all-white power budget.
         const unsigned budget = 16 * 3 * 255 * 65;
-        const unsigned scale = rgbLoad <= budget / 256 ? 256 : budget / rgbLoad;
+        const unsigned scale = sequencer ? 65 : rgbLoad <= budget / 256 ? 256 : budget / rgbLoad;
         smcpad_hw_rgb_brightness(scale - 1);
         dirty = !smcpad_hw_rgb_show();
     }
@@ -105,7 +112,7 @@ extern "C" void jp_start(uint32_t now) {
 }
 extern "C" void jp_tick(uint32_t now) {
     engine->tick(now);
-    if (board->dirty) board->padShow();
+    if (board->dirty) board->flushPads();
 }
 extern "C" void jp_pad(int p, uint16_t raw, uint32_t now) { engine->padSample(p, raw, now); }
 extern "C" void jp_knob(int k, int delta) { engine->knobEvent(k, delta); }

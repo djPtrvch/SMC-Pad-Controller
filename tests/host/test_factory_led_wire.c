@@ -5,11 +5,31 @@
 
 int main(void)
 {
+    // Stock key matrix positions, including the upper mode buttons. One
+    // noisy sample must not discard an otherwise valid short physical press.
+    const u8 button_steps[SMCPAD_NUM_BUTTONS] = {3, 4, 5, 6, 7, 8, 10, 9, 1, 2};
+    for (int b = 0; b < SMCPAD_NUM_BUTTONS; ++b) {
+        struct smcpad_debounce db = {0};
+        u8 matrix[SMCPAD_KM_STEPS];
+        memset(matrix, 0xff, sizeof matrix);
+        matrix[button_steps[b]] &= ~(1u << 1);
+        const u16 mask = smcpad_km_buttons_raw(matrix);
+        assert(mask == (1u << b));
+        for (int i = 0; i < 12; ++i) assert(!smcpad_debounce_step(&db, mask, 16));
+        assert(!smcpad_debounce_step(&db, 0, 16));
+        for (int i = 0; i < 4; ++i) assert(!smcpad_debounce_step(&db, mask, 16));
+        assert(smcpad_debounce_step(&db, mask, 16) == mask);
+        for (int i = 0; i < 16; ++i) assert(!smcpad_debounce_step(&db, mask, 16));
+        for (int i = 0; i < 15; ++i) assert(!smcpad_debounce_step(&db, 0, 16));
+        assert(smcpad_debounce_step(&db, 0, 16) == mask);
+    }
     u32 rgb[SMCPAD_NUM_RGB] = {0};
     u8 frame[SMCPAD_WS_BUF_LEN];
     // A WS2812B variant can require 280 us of continuous low after a frame.
-    assert(SMCPAD_WS_TAIL * 8 >= 280 * 8);
+    assert(SMCPAD_WS_LEAD >= 280 && SMCPAD_WS_TAIL >= 280);
+    const u8 stock_chain[SMCPAD_NUM_RGB] = {11, 4, 2, 7, 10, 14, 6, 9, 0, 5, 15, 1, 13, 12, 8, 3};
     for (u8 pad = 0; pad < SMCPAD_NUM_RGB; ++pad) {
+        assert(smcpad_rgb_chain_pos[pad] == stock_chain[pad]);
         memset(rgb, 0xff, sizeof rgb);
         rgb[pad] = 0;
         for (int brightness = 64; brightness <= 191; brightness += 127) {
@@ -19,9 +39,19 @@ int main(void)
                 if (bit >= start && bit < start + 24) assert(frame[bit] == SMCPAD_WS_ZERO);
                 else assert(frame[bit] == SMCPAD_WS_ZERO || frame[bit] == SMCPAD_WS_ONE);
             }
+            for (int n = 0; n < SMCPAD_WS_LEAD; ++n)
+                assert(!frame[n]);
             for (int n = SMCPAD_WS_BUF_LEN - SMCPAD_WS_TAIL; n < SMCPAD_WS_BUF_LEN; ++n)
                 assert(!frame[n]);
         }
+    }
+
+    memset(rgb, 0, sizeof rgb);
+    memset(frame, SMCPAD_WS_ONE, sizeof frame);
+    smcpad_ws_encode(frame, rgb, 255);
+    for (int i = 0; i < SMCPAD_WS_BUF_LEN; ++i) {
+        const int payload = i >= SMCPAD_WS_LEAD && i < SMCPAD_WS_BUF_LEN - SMCPAD_WS_TAIL;
+        assert(frame[i] == (payload ? SMCPAD_WS_ZERO : 0));
     }
 
     // Check the actual SPI symbols produced for each primary at full power

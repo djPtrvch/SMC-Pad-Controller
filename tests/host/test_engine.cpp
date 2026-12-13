@@ -23,7 +23,7 @@ struct MockHal : Hal {
     bool boot = false;
     void midiOut(const uint8_t *m, int n) override { out.emplace_back(m, m + n); }
     void padRgb(int p, uint32_t c) override { rgb[p] = c; }
-    void padShow() override { shows++; }
+    void padShow(bool, bool) override { shows++; }
     void buttonLed(int b, bool on) override { led[b] = on; }
     int storeRead(int key, void *buf, int len) override {
         auto it = store.find(key);
@@ -799,13 +799,12 @@ static void testProjectPadModes(Side side) {
     const int third = padAt(side, 0, 2), fourth = padAt(side, 0, 3);
     const int last = padAt(side, 3, 3);
     p.ctl[first].a = 34; // bright red
-    p.ctl[second].a = 18; // dim red
+    p.ctl[second].a = 18; // legacy dim red, now migrated to saturated red
     p.ctl[third].a = 0;
     setProfile(e, 0, p);
     feed(e, sysex(CMD_SAVE, {}));
     e.tick(++now);
-    CHECK(hal.rgb[first] == 0xff0000 && hal.rgb[second] == paletteRgb(2, DIM_LED) && hal.rgb[third] == 0);
-    CHECK(hal.rgb[first] != hal.rgb[second]);
+    CHECK(hal.rgb[first] == 0xff0000 && hal.rgb[second] == 0xff0000 && hal.rgb[third] == 0);
 
     const auto button = [&](int id, bool down) { e.buttonEvent(id, down, ++now); e.tick(now); };
     const auto tap = [&](int id) { button(id, true); button(id, false); };
@@ -1010,6 +1009,65 @@ static void testSavedPadActions(Side side) {
     }
 }
 
+static void testSwitchPadActions(Side side) {
+    MockHal hal;
+    Device dev;
+    defaultDevice(dev);
+    dev.side = side;
+    uint8_t bytes[DEVICE_BYTES];
+    serializeDevice(dev, bytes);
+    hal.store[STORE_DEVICE].assign(bytes, bytes + DEVICE_BYTES);
+    Engine e(hal);
+    e.begin(0);
+    Profile p = e.activeProfile();
+    for (int l = 0; l <= 2; ++l) p.layer[l].type = LAYER_CUSTOM;
+    const int pad = padAt(side, 0, 0);
+    p.ctl[pad] = {MSG_CC, 3, 73, MODE_MOMENTARY, 0, 0, 0, 0}; // custom mapping
+    p.ctl[CTL_BUTTON0 + 3] = {MSG_ACTION, 0, ACT_SEQ, MODE_TOGGLE, 0, 0, 0, 0};
+    p.ctl[CTL_BUTTON0 + 4] = {MSG_ACTION, 0, ACT_MUTE, MODE_MOMENTARY, 0, 0, 0, 0};
+    p.ctl[CTL_BUTTON0 + 5] = {MSG_ACTION, 0, ACT_LAYER, MODE_SWITCH, 1, 0, 0, 1};
+    p.ctl[CTL_BUTTON0 + 6] = {MSG_ACTION, 0, ACT_LAYER, MODE_SWITCH, 2, 0, 0, 1};
+    p.ctl[CTL_BUTTON0 + 7] = {MSG_CC, 3, 74, MODE_MOMENTARY, 0, 0, 0, 0};
+    setProfile(e, 0, p);
+    feed(e, sysex(CMD_SAVE, {}));
+    Engine restarted(hal);
+    restarted.begin(0);
+    CHECK(restarted.activeProfile().ctl[CTL_BUTTON0 + 5].mode == MODE_SWITCH);
+    CHECK(restarted.activeProfile().ctl[CTL_BUTTON0 + 6].mode == MODE_SWITCH);
+    uint32_t now = 0;
+    const auto button = [&](int id, bool down) { restarted.buttonEvent(id, down, ++now); restarted.tick(now); };
+    const auto tap = [&](int id) { button(id, true); button(id, false); };
+    tap(3);
+    button(3, true);
+    button(3, true); // duplicate scan must not re-latch
+    button(3, false);
+    CHECK(!hal.led[3] && restarted.layer() == 0);
+    hal.out.clear();
+    hit(restarted, pad, 900, now);
+    CHECK(hal.out.size() == 2 && hal.out.front()[0] == 0xb3 && hal.out.front()[1] == 73);
+    button(7, true); // unrelated held MIDI control stays active across mode changes
+    tap(3);
+    CHECK(hal.led[3]);
+    tap(5);
+    CHECK(!hal.led[3] && hal.led[5] && restarted.layer() == 1);
+    tap(5);
+    CHECK(hal.led[5] && restarted.layer() == 1);
+    button(4, true);
+    CHECK(hal.led[4]);
+    button(4, false);
+    CHECK(hal.led[5] && restarted.layer() == 1);
+    button(4, true);
+    tap(6);
+    button(4, false);
+    CHECK(hal.led[6] && !hal.led[5] && restarted.layer() == 2);
+    tap(3);
+    CHECK(hal.led[3]);
+    tap(3);
+    CHECK(hal.led[6] && !hal.led[5] && restarted.layer() == 2);
+    button(7, false);
+    CHECK(hal.last() == std::vector<uint8_t>({0xb3, 74, 0}));
+}
+
 static void testOffLeds(Side side) {
     MockHal hal;
     Device dev;
@@ -1116,6 +1174,8 @@ int main(int argc, char **argv) {
     testProjectPadModes(SIDE_RIGHT);
     testSavedPadActions(SIDE_LEFT);
     testSavedPadActions(SIDE_RIGHT);
+    testSwitchPadActions(SIDE_LEFT);
+    testSwitchPadActions(SIDE_RIGHT);
     testOffLeds(SIDE_LEFT);
     testOffLeds(SIDE_RIGHT);
     testFollowHostOff();

@@ -10,7 +10,7 @@ from uuid import UUID
 
 ROOT = Path(__file__).resolve().parents[1]
 BOARD = Path("apps/spp_and_le/board/br25")
-VERSION = "0.9.0"
+VERSION = "0.9.1"
 
 
 def replace(text, old, new):
@@ -34,9 +34,11 @@ def main():
 
     # Latch each WS2812 frame with at least 300 us of continuous low even at 8 MHz.
     logic = board / "smcpad_logic.h"
-    logic.write_text(replace(logic.read_text(), "SMCPAD_WS_TAIL          2", "SMCPAD_WS_TAIL          302"))
+    text = replace(logic.read_text(), "SMCPAD_WS_TAIL          2", "SMCPAD_WS_TAIL          302")
+    # Reset before data as well as after it, including the first write after SPI init.
+    text = replace(text, "SMCPAD_WS_LEAD          2", "SMCPAD_WS_LEAD          302")
     # A 5/8 duty cycle keeps T1H below 1 us as the LSB clock divider rounds.
-    logic.write_text(replace(logic.read_text(), "SMCPAD_WS_ONE           0xFC", "SMCPAD_WS_ONE           0xF8"))
+    logic.write_text(replace(text, "SMCPAD_WS_ONE           0xFC", "SMCPAD_WS_ONE           0xF8"))
     hw = board / "smcpad_hw.c"
     text = replace(hw.read_text(), "    if (p == 0) {\n        JL_PORTA->OUT &= ~A_BLED_COM0;\n"
                    "    } else if (p == 1) {\n        JL_PORTC->OUT &= ~C_BLED_COM1;\n    } else {\n"
@@ -80,6 +82,21 @@ def main():
 }
 
 u16 smcpad_hw_buttons(void)""")
+    # Only transfer when staged colors or their effective current limit changed.
+    text = replace(text, "static u8 ws_busy;", "static u8 ws_busy, ws_dirty;")
+    text = replace(text, "    ws_busy = 0;\n    smcpad_hw_rgb_show",
+                   "    ws_busy = 0;\n    ws_dirty = 1;\n    smcpad_hw_rgb_show")
+    text = replace(text, "    if (led < SMCPAD_NUM_RGB) {\n        ws_rgb[led] = rgb & 0xffffff;",
+                   "    rgb &= 0xffffff;\n    if (led < SMCPAD_NUM_RGB && ws_rgb[led] != rgb) {\n"
+                   "        ws_rgb[led] = rgb;\n        ws_dirty = 1;")
+    text = replace(text, "    ws_brightness = b;",
+                   "    if (ws_brightness != b) ws_dirty = 1;\n    ws_brightness = b;")
+    text = replace(text, "    if (ws_busy && !(JL_SPI1->CON & SPI_PND)) {",
+                   "    if (!ws_dirty) return 1;\n    if (ws_busy && !(JL_SPI1->CON & SPI_PND)) {")
+    text = replace(text, "    smcpad_ws_encode(ws_buf, ws_rgb, ws_brightness);",
+                   "    smcpad_ws_encode(ws_buf, ws_rgb, ws_brightness);\n    ws_dirty = 0;")
+    text = replace(text, "u8 smcpad_hw_rgb_show(void)",
+                   "void smcpad_hw_rgb_refresh(void) { ws_dirty = 1; }\n\nu8 smcpad_hw_rgb_show(void)")
     # Preserve a complete transfer across runtime LSB clock changes.
     text = replace(text, "static void smcpad_clock_enter(void)\n{\n}", """static void smcpad_clock_enter(void)
 {
@@ -108,6 +125,10 @@ u16 smcpad_hw_pad_baseline(u8 pad)""")
     text = replace(implementation.read_text(), "            *vel = smcpad_velocity(c, p->peak);",
                    "            if (vel) *vel = smcpad_velocity(c, p->peak);")
     text = replace(text, "    if (delta >= p->pressure)", "    if (!vel) return SMCPAD_EV_NONE;\n    if (delta >= p->pressure)")
+    # A single contrary sample subtracts one frame instead of discarding the
+    # entire debounce window. Clean presses still require the same 16 frames.
+    text = replace(text, "        } else {\n            d->cnt[i] = 0;\n        }",
+                   "        } else if (d->cnt[i]) {\n            --d->cnt[i];\n        }")
     implementation.write_text(text)
     with TemporaryDirectory() as work:
         led_test = Path(work) / "test_factory_led_wire"

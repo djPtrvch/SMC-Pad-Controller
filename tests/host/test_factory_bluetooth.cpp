@@ -12,7 +12,7 @@ struct PanelHal : jp::Hal {
     void midiOut(const uint8_t *data, int length) override { message.assign(data, data + length); }
     void dinOut(const uint8_t *, int) override {}
     void padRgb(int, uint32_t) override {}
-    void padShow() override {}
+    void padShow(bool, bool) override {}
     void buttonLed(int, bool) override {}
     int storeRead(int key, void *data, int length) override {
         if (key != jp::STORE_DEVICE || length != jp::DEVICE_BYTES) return -1;
@@ -31,7 +31,8 @@ namespace {
 uint16_t panelLights;
 uint32_t padLights[jp::PADS];
 uint8_t panelDevice[jp::DEVICE_BYTES], panelProfile[jp::PROFILE_BYTES];
-uint8_t radio;
+uint8_t radio, brightness;
+unsigned forcedFrames;
 std::vector<uint8_t> panelMidi;
 }
 
@@ -47,7 +48,8 @@ void jp_send_midi(const uint8_t *bytes, int count) { panelMidi.assign(bytes, byt
 unsigned smcpad_hw_trs_write(const uint8_t *, unsigned count) { return count; }
 extern const uint8_t smcpad_rgb_chain_pos[16] = {11, 4, 2, 7, 10, 14, 6, 9, 0, 5, 15, 1, 13, 12, 8, 3};
 void smcpad_hw_rgb_set(uint8_t index, unsigned rgb) { padLights[index] = rgb; }
-void smcpad_hw_rgb_brightness(uint8_t) {}
+void smcpad_hw_rgb_brightness(uint8_t value) { brightness = value; }
+void smcpad_hw_rgb_refresh() { ++forcedFrames; }
 uint8_t smcpad_hw_rgb_show() { return 1; }
 void smcpad_hw_button_leds(uint16_t lights) { panelLights = lights; }
 void smcpad_hw_km_frame(uint8_t *frame) { std::memset(frame, 0xff, 16); }
@@ -176,12 +178,47 @@ int main() {
         assert(padLights[i] == (i == jp::padAt(jp::SIDE_RIGHT, 1, 0) ? jp::paletteRgb(7, jp::DIM_LED) : 0));
     testLED(16, 0, 3);
     for (unsigned rgb : padLights) assert(rgb == 0);
+    const auto previousForce = forcedFrames;
+    testLED(16, 0, 4);
+    assert(forcedFrames == previousForce + 1);
     jp_tick(12100);
 
     for (const jp::Side side : {jp::SIDE_RIGHT, jp::SIDE_LEFT})
         for (const uint8_t mode : {jp::MODE_MOMENTARY, jp::MODE_TOGGLE})
             for (const uint8_t type : {jp::MSG_NOTE, jp::MSG_CC})
                 checkPhysicalLights(side, mode, type);
+
+    // Send full project snapshots through the Factory engine and Board HAL.
+    jp::Device device;
+    jp::defaultDevice(device);
+    jp::serializeDevice(device, panelDevice);
+    jp::Profile profile;
+    jp::defaultProfile(profile, jp::SIDE_RIGHT);
+    profile.ctl[jp::CTL_BUTTON0 + 3] = {jp::MSG_ACTION, 0, jp::ACT_SEQ, jp::MODE_TOGGLE, 0, 0, 0, 0};
+    jp::serializeProfile(profile, panelProfile);
+    jp_start(0);
+    jp_buttons(1u << 3, 1);
+    jp_buttons(0, 2);
+    uint8_t snapshot[] = {0xf0, 0x7d, 0x4a, 0x50, jp::CMD_PROJECT, 2, 0, 0, 0, 0, 0, 16, 0x7f, 0x7f, 3, 0xf7};
+    const auto draw = [&](unsigned now) {
+        jp_input(jp::Engine::PORT_BLE_MIDI, snapshot, sizeof snapshot);
+        jp_tick(now);
+        assert(brightness == 64);
+    };
+    const int top = jp::padAt(jp::SIDE_RIGHT, 0, 0);
+    const int next = jp::padAt(jp::SIDE_RIGHT, 0, 1);
+    draw(3);
+    assert(padLights[top] == 0xffc000 && padLights[next] == 0xffffff);
+    snapshot[6] = 1; // different track, just one active step
+    snapshot[12] = 1;
+    snapshot[13] = snapshot[14] = 0;
+    snapshot[10] = 1; // playhead on a dim step
+    draw(4);
+    assert(padLights[top] == 0xffffff && padLights[next] == 0xffc000);
+    snapshot[10] = 127;
+    snapshot[11] = 1;
+    draw(5);
+    assert(padLights[top] == 0xffffff && padLights[next] == 0);
 
     factory005::BluetoothPanel panel(100);
     assert(!panel.sampleDue(119));
