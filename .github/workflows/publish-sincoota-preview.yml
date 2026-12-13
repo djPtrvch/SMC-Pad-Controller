@@ -7,6 +7,7 @@ on:
       - .github/workflows/publish-sincoota-preview.yml
       - web/src/factory-device.ts
       - web/src/ui/factory-install.ts
+      - web/src/ui/devicepage.ts
 
 permissions:
   actions: read

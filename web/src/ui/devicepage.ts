@@ -201,11 +201,53 @@ async function moveSide(u: Unit, side: Side) {
   }
 }
 
+const midiOutHelp = {
+  NOTES: 'Notes from tracks routed to the pad’s MIDI OUT.',
+  'CLOCK ONLY': 'MIDI clock and transport commands.',
+  DIRECT: 'Messages addressed to the pad’s MIDI OUT in JAMbo.',
+  'CLOCK + DIRECT': 'MIDI clock, transport and messages addressed to the pad’s MIDI OUT.',
+  ALL: 'Incoming MIDI, including LED feedback.',
+  OFF: 'Messages addressed to the pad’s MIDI OUT in JAMbo.',
+  CLOCK: 'MIDI clock, transport and messages addressed to the pad’s MIDI OUT.',
+} satisfies Record<(typeof MIDI_OUT_MODES | typeof THRU_MODES)[number], string>;
+
+function midiOutSettings(u: Unit, hello: Hello): HTMLElement {
+  const exclusiveMidi = firmwareAtLeast(hello.fw, 9, 5);
+  const routes: readonly number[] = exclusiveMidi ? MIDI_OUT_MODE_VALUES : [0, 1, 2];
+  return h('div', {},
+    h('h3', {}, u.side === Side.LEFT ? 'LEFT UNIT' : 'RIGHT UNIT'),
+    field('FROM THE APP', segmented(exclusiveMidi ? MIDI_OUT_MODES : THRU_MODES, routes.indexOf(hello.thru), (v) => run('midi out', async () => {
+      await u.dev!.setMidiOut(routes[v], hello.controlsOut);
+      hello.thru = routes[v];
+    }))),
+    hello.thru === 4 ? null : toggle('PAD MESSAGES', !!hello.controlsOut, (v) => run('midi out', async () => {
+      await u.dev!.setMidiOut(hello.thru, v ? 1 : 0);
+      hello.controlsOut = v ? 1 : 0;
+    }), hello.thru === 3 ? 'the pad’s own notes also go to MIDI OUT' : 'the pads, buttons and knobs also go to MIDI OUT'),
+  );
+}
+
+function midiOutCard(): HTMLElement {
+  const connected = app.units.flatMap(u => u.dev?.connected && u.hello ? [{ u, hello: u.hello }] : []);
+  const current = connected.some(({ hello }) => firmwareAtLeast(hello.fw, 9, 5));
+  const legacy = connected.some(({ hello }) => !firmwareAtLeast(hello.fw, 9, 5));
+  const modes = new Set([
+    ...(current || !connected.length ? MIDI_OUT_MODES : []),
+    ...(legacy ? THRU_MODES : []),
+  ]);
+  return h('section', { class: 'card midi-out-card' },
+    h('h2', {}, 'MIDI OUT (3.5 mm)'),
+    connected.length ? null : h('p', { class: 'hint' }, 'Connect a pad to set its MIDI OUT mode.'),
+    ...connected.map(({ u, hello }) => midiOutSettings(u, hello)),
+    h('ul', { class: 'hint midi-out-guide' },
+      ...Array.from(modes, mode => h('li', {}, h('strong', {}, mode), ' — ', midiOutHelp[mode]))),
+    h('p', { class: 'hint' }, 'TRS type A or B is the wiring inside the pad, not a setting: use the matching adapter (or a switchable one).'),
+  );
+}
+
 function unitSettings(u: Unit): HTMLElement | null {
   if (!u.dev?.connected || !u.hello) return null;
   const hello = u.hello;
-  const exclusiveMidi = firmwareAtLeast(hello.fw, 9, 5);
-  const routes: readonly number[] = exclusiveMidi ? MIDI_OUT_MODE_VALUES : [0, 1, 2];
   return h('div', {},
     h('h3', {}, u.side === Side.LEFT ? 'LEFT UNIT' : 'RIGHT UNIT'),
     toggle('BLUETOOTH', !!hello.ble, (v) => {
@@ -215,18 +257,6 @@ function unitSettings(u: Unit): HTMLElement | null {
         hello.ble = v ? 1 : 0;
       });
     }, 'Bluetooth MIDI and settings without a cable; off saves the battery'),
-    h('h3', {}, 'MIDI OUT (3.5 mm)'),
-    field('FROM THE APP', segmented(exclusiveMidi ? MIDI_OUT_MODES : THRU_MODES, routes.indexOf(hello.thru), (v) => run('midi out', async () => {
-      await u.dev!.setMidiOut(routes[v], hello.controlsOut);
-      hello.thru = routes[v];
-    })), exclusiveMidi
-      ? 'NOTES: use the pad’s MIDI OUT as the track output in JAMbo. CLOCK ONLY: timing and transport from JAMbo SYNC.'
-      : 'CLOCK: clock, start and stop from JAMbo (SYNC → MIDI CLOCK → SEND, CLOCK OUTPUT: ALL OUTPUTS); ALL: everything the app sends to this pad'),
-    hello.thru === 4 ? null : toggle('PAD MESSAGES', !!hello.controlsOut, (v) => run('midi out', async () => {
-      await u.dev!.setMidiOut(hello.thru, v ? 1 : 0);
-      hello.controlsOut = v ? 1 : 0;
-    }), hello.thru === 3 ? 'the pad’s own notes also go to MIDI OUT' : 'the pads, buttons and knobs also go to MIDI OUT'),
-    h('p', { class: 'hint' }, 'TRS type A or B is the wiring inside the pad, not a setting: use the matching adapter (or a switchable one).'),
     h('div', { class: 'row' },
       h('button', {
         disabled: !usbSupported() || !!u.sim || /^0\.(?:8|9)\./.test(hello.fw),
@@ -321,5 +351,5 @@ export function devicePage(): HTMLElement {
     factoryEngineeringSection(legacy, ui.dfuStep !== 0),
   );
 
-  return h('div', { class: 'page' }, connection, unitCard(app.units[Side.LEFT]), unitCard(app.units[Side.RIGHT]), fw, engineering);
+  return h('div', { class: 'page' }, connection, unitCard(app.units[Side.LEFT]), unitCard(app.units[Side.RIGHT]), fw, midiOutCard(), engineering);
 }
