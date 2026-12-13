@@ -933,6 +933,16 @@ static void testProjectPadModes(Side side) {
             hit(e, target, 900, now);
             e.padSample(first, 0, ++now);
             CHECK(hal.out.size() == 3 && hal.last() == sysex(EV_LENGTH, {12, 5}));
+            project({16, 4, 16, 0, 0, 4, 16, 1, 0, 0, 5}, Engine::PORT_BLE_MIDI);
+            hal.out.clear();
+            e.padSample(first, 900, ++now);
+            hit(e, target, 900, now);
+            CHECK(hal.out.size() == 3 && hal.out[1] == std::vector<uint8_t>({seq, 123, 127}));
+            CHECK(hal.last() == std::vector<uint8_t>({seq, 123, 0}));
+            hit(e, target, 900, now);
+            e.padSample(first, 0, ++now);
+            CHECK(hal.out.size() == 5 && hal.out[3] == std::vector<uint8_t>({seq, 112, 1}));
+            CHECK(hal.last() == sysex(EV_LENGTH, {12, 5}));
             hal.out.clear();
             e.padSample(first, 900, ++now);
             project({16, 4, 16, 0, 0, 4, 16, 16, 0, 0, 6}, Engine::PORT_BLE_MIDI);

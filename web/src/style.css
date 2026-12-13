@@ -111,6 +111,8 @@ svg .small { font-size: 11px; }
 .swatch { min-height: 34px; padding: 0; border-radius: 8px; border: 2px solid rgba(128, 128, 128, .35); }
 .swatch.off { background: #111 linear-gradient(135deg, transparent 46%, #666 46%, #666 54%, transparent 54%); }
 .swatch.on { border-color: var(--fg); box-shadow: 0 0 0 2px var(--bg) inset; }
+.layout-tools { align-items: flex-end; }
+.pad-colors button[aria-expanded="true"] { border-color: var(--fg); box-shadow: inset 0 0 0 1px var(--fg); }
 .pad-colors { grid-column: 1 / -1; display: grid; gap: 8px; }
 .color-chip { display: inline-block; vertical-align: middle; width: 14px; height: 14px; margin-inline-end: 6px; border: 1px solid var(--fg); border-radius: 4px; }
 .color-chip.off { background: linear-gradient(135deg, transparent 46%, #777 46%, #777 54%, transparent 54%); }

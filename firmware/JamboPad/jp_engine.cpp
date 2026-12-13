@@ -234,20 +234,25 @@ void Engine::specialPad(int pad, uint32_t now) {
     if (padMode == ACT_SEQ) {
         const int first = padAt((Side)dev.side, 0, 0);
         if (slot != 0 && padState[first] == PAD_HELD && menuPad[first]) {
-            if (seqDown & 1) {
+            const bool samePage = lengthContext == projectContext;
+            const bool doubleTap = lengthPad == slot && now - lengthAt <= 400;
+            // JAMbo copies an active first step on the first tap, then undoes that copy
+            // if a second tap changes the length. An out-of-range pad only sets length.
+            const bool copy = samePage && !doubleTap && (seqDown & steps & 1) && slot < stepCount;
+            if (!copy && (seqDown & 1)) {
                 sendSpecialCC(0, 1);
                 seqDown &= ~1u;
             }
-            if (lengthContext != projectContext) return;
-            if (lengthPad == slot && now - lengthAt <= 400) {
+            if (!samePage) return;
+            if (doubleTap) {
                 const uint8_t length[] = {uint8_t(slot + 1), lengthContext};
                 sendSysex(EV_LENGTH, length, lengthContext == 127 ? 1 : 2);
                 lengthPad = -2;
-            } else {
-                lengthPad = slot;
-                lengthAt = now;
+                return;
             }
-            return;
+            lengthPad = slot;
+            lengthAt = now;
+            if (!copy) return;
         }
         if (slot == 0) {
             menuPad[pad] = true;

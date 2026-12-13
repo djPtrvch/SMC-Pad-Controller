@@ -215,7 +215,8 @@ function colorSelect(value: number, onChange: (v: number) => void, extended: boo
     const code = hue && extended ? 32 + hue : hue;
     const label = hue ? name : 'No color';
     const button = h('button', { class: 'swatch' + ((value & 15) === hue ? ' on' : '') + (hue ? '' : ' off'),
-      title: label, 'aria-label': label, onclick: () => onChange(code) });
+      title: label, 'aria-label': label, 'aria-pressed': String((value & 15) === hue),
+      onclick: () => onChange(code) });
     if (hue) button.style.background = cssColor(paletteRgb(code, 127));
     return button;
   }));
@@ -279,7 +280,7 @@ function controlEditor(u: Unit, ctl: number): HTMLElement {
     }))),
   ];
   if (x.type === MSG_ACTION) {
-    const actions = [ACT_LAYER, ACT_KEYS, ACT_SCALE, ACT_ROOT, 1, 2, ACT_SEQ, ACT_MUTE, ACT_TRACKS].filter(v => supportsModes(u) || v < ACT_KEYS);
+    const actions = [ACT_LAYER, ACT_KEYS, ACT_SCALE, ACT_ROOT, ACT_SEQ, ACT_MUTE, ACT_TRACKS].filter(v => supportsModes(u) || v < ACT_KEYS);
     if (!actions.includes(x.number)) actions.unshift(-1);
     kids.push(field('ACTION', select(actions.map(v => v < 0 ? 'Choose an action' : ACTIONS[v]), actions.indexOf(x.number), (index) => edit(() => {
       const v = actions[index];
@@ -330,7 +331,7 @@ function controlEditor(u: Unit, ctl: number): HTMLElement {
         const sample = h('span', { class: 'color-chip' + (color ? '' : ' off') });
         if (color) sample.style.background = cssColor(color);
         return h('button', { 'aria-expanded': String(key === paletteField), onclick: () => {
-          paletteField = key === paletteField ? undefined : key;
+          paletteField = key;
           changed();
         } }, sample, label);
       })),
@@ -457,9 +458,9 @@ export function layoutPage(): HTMLElement {
   const cur = app.units[app.cur];
   const anyDev = app.units.some((u) => u.dev);
 
-  const tools = h('div', { class: 'row' },
+  const tools = h('div', { class: 'row layout-tools' },
     field('SHOW', segmented(['BOTH', 'LEFT', 'RIGHT'], app.view, (v) => { app.view = v; changed(); })),
-    anyDev ? h('button', {
+    anyDev ? h('div', { class: 'seg' }, h('button', {
       class: app.units.some((u) => u.identify) ? 'on' : '',
       disabled: app.busy === 'identify',
       onclick: () => {
@@ -479,7 +480,7 @@ export function layoutPage(): HTMLElement {
           if (failed) throw failed.reason;
         });
       },
-    }, 'IDENTIFY') : null,
+    }, 'IDENTIFY')) : null,
   );
   const help = app.units.some((u) => u.identify)
     ? h('p', { class: 'hint' }, 'IDENTIFY: touch a control on a pad — it lights up here. Check that the drawing matches the device.')
