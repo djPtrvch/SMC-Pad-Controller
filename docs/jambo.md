@@ -65,7 +65,7 @@ JAMbo, приняв, меняет SCALE (номер — индекс в Scales.a
 Режим разъёма можно менять из JAMbo (сохраняется в пэде):
 
 ```
-F0 7D 4A 50 0D <thru: 0 OFF, 1 CLOCK, 2 ALL> <pad messages 0/1> F7
+F0 7D 4A 50 0D <thru: 0 DIRECT, 1 CLOCK + DIRECT, 2 ALL, 3 NOTES, 4 CLOCK ONLY> <pad messages 0/1> F7
 ```
 Ответ: F0 7D 4A 50 4D <status 0 = OK> F7.
 
@@ -75,15 +75,15 @@ F0 7D 4A 50 0D <thru: 0 OFF, 1 CLOCK, 2 ALL> <pad messages 0/1> F7
 F0 7D 4A 50 11 <байты MIDI, упакованные> F7
 ```
 - Внутри — готовые сообщения MIDI (Note On/Off, CC, Program Change), только целиком. Упаковка как у профиля (docs/sysex.md, «Packing»): группа до 7 байт, перед ней байт со старшими битами (бит k — старший бит k-го байта группы). Пример: 90 3C 64 → 01 10 3C 64.
-- Пэд выводит их на разъём сразу, при любом режиме, даже OFF. Ответа нет.
-- Режим разъёма — CLOCK (клок идёт насквозь, без SysEx и без задержки) или OFF; ноты дорожек — через DIN_OUT. Тогда подсветка (обратная связь ручек и кнопок) на разъём не попадает. ALL оставлен для совместимости.
-- Прошивка старше 0.7.0 команду не знает: по ней не слать, остаётся ALL.
-- Только по USB: по Bluetooth (BLE-MIDI) SysEx пока не доходит.
+- Режимы DIRECT, CLOCK + DIRECT и ALL сохраняют прежнее поведение DIN_OUT. Ответа нет.
+- В режиме NOTES (0.9.5+) выберите разъём пэда через MIDI OUT дорожки. Разъём принимает явные Note On/Off и, при включённой настройке, ноты самого пэда. MIDI-обратная связь обычного порта остаётся на пэде.
+- В режиме CLOCK ONLY (0.9.5+) на разъём идут только Clock, Start, Continue и Stop. DIN_OUT и собственные сообщения пэда выключены.
+- Для Factory 005 посылка DIN_OUT поддерживается через USB и BLE MIDI.
 
 Тип A/B (какой контакт TRS — кончик или кольцо — ток, какой — данные) задан проводкой внутри SMC-PAD; прошивка его не меняет. Нужен переходник того же типа, что у пэда, или переключаемый (A/B).
 
 ## MIDI-клок на 3,5 мм
-JAMbo: SYNC → MIDI CLOCK SYNC ON, CLOCK SOURCE SEND, CLOCK OUTPUT ALL OUTPUTS. Пэд (DEVICE → MIDI OUT → FROM THE APP: CLOCK — по умолчанию) передаёт клок, START, CONTINUE и STOP на свой разъём MIDI OUT. Два пэда — два выхода. ALL — всё, что JAMbo шлёт пэду (ноты дорожек с MIDI OUT и т. п.). Разъём работает программно (ядро open-smc-pad UART для него не настраивает) — проверить на устройстве.
+JAMbo: SYNC → MIDI CLOCK SYNC ON, CLOCK SOURCE SEND, CLOCK OUTPUT ALL OUTPUTS. Пэд (DEVICE → MIDI OUT → FROM THE APP → CLOCK ONLY) передаёт клок, START, CONTINUE и STOP на свой разъём MIDI OUT. Два пэда — два выхода. ALL — всё, что JAMbo шлёт пэду (ноты дорожек с MIDI OUT и т. п.). Factory 005 передаёт данные через аппаратный UART1 TX на PC5.
 
 ## Требования к JAMbo для специальных режимов 0.8.6
 

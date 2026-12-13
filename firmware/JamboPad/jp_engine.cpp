@@ -619,6 +619,10 @@ void Engine::sendMessage(int ctl, bool on, uint8_t value) {
     }
 }
 
+static bool isNoteStatus(uint8_t status) {
+    return (status & 0xE0) == 0x80;
+}
+
 void Engine::send(uint8_t status, uint8_t d1, uint8_t d2, int len) {
     uint8_t m[3] = {status, (uint8_t)(d1 & 0x7F), (uint8_t)(d2 & 0x7F)};
 #ifdef JAMBO_FACTORY_005
@@ -628,7 +632,8 @@ void Engine::send(uint8_t status, uint8_t d1, uint8_t d2, int len) {
     }
 #endif
     hal.midiOut(m, len);
-    if (dev.controlsOut) hal.dinOut(m, len);
+    if (dev.controlsOut && dev.thru != THRU_CLOCK_ONLY &&
+        (dev.thru != THRU_NOTES || isNoteStatus(status))) hal.dinOut(m, len);
 }
 
 void Engine::sendSysex(uint8_t cmd, const uint8_t *payload, int len) {
@@ -667,8 +672,9 @@ void Engine::midiIn(uint8_t b, Port port) {
     Parser &q = parser[port];
     bool thruPort = port != PORT_BLE_CFG;           // the settings service is not MIDI
     if (b >= 0xF8) {                                // real time: clock and transport to MIDI OUT
-        bool clock = b == 0xF8 || b == 0xFA || b == 0xFB || b == 0xFC;
-        if (thruPort && ((dev.thru == THRU_CLOCK && clock) || (dev.thru == THRU_ALL && b != 0xFE))) hal.dinOut(&b, 1);
+        bool clock = b == 0xF8 || (b >= 0xFA && b <= 0xFC);
+        if (thruPort && (((dev.thru == THRU_CLOCK || dev.thru == THRU_CLOCK_ONLY) && clock) ||
+                         (dev.thru == THRU_ALL && b != 0xFE))) hal.dinOut(&b, 1);
         return;
     }
     if (b == 0xF0) {
@@ -924,7 +930,7 @@ void Engine::handleSysex(const uint8_t *m, int len, Port port) {
             }
             break;
         case CMD_SET_MIDI_OUT: {
-            if (n < 2 || pl[0] > THRU_ALL) { reply(cmd, ST_BAD_ARGS); break; }
+            if (n < 2 || pl[0] > THRU_CLOCK_ONLY) { reply(cmd, ST_BAD_ARGS); break; }
             dev.thru = pl[0];
             dev.controlsOut = pl[1] ? 1 : 0;
             reply(cmd, saveDevice() ? ST_OK : ST_STORE_ERROR);
@@ -935,12 +941,11 @@ void Engine::handleSysex(const uint8_t *m, int len, Port port) {
             reply(cmd, ST_OK);                      // first: switching off drops a Bluetooth connection
             setBluetooth(pl[0] != 0);
             break;
-        case CMD_DIN_OUT: {                         // whatever the MIDI OUT mode; no reply (sent in time with playing)
-            if (n < 2) break;
-            for (int i = 0; i < n; i += 8) {            // broken packing: a lone high-bit byte or high bits of missing bytes
-                int len = n - i < 8 ? n - i : 8;
-                if (len < 2 || (pl[i] >> (len - 1))) return;
-            }
+        case CMD_DIN_OUT: {                         // no reply (sent in time with playing)
+            if (dev.thru == THRU_CLOCK_ONLY) break;
+            // JAMbo sends each note in its own packet. In this mode, require a
+            // single status MSB and two data bytes before unpacking.
+            if (dev.thru == THRU_NOTES && (n != 4 || pl[0] != 1 || (pl[1] & 0x60))) break;
             static uint8_t raw[SYSEX_MAX];
             size_t k = unpack7(pl, (size_t)n, raw);
             if (k) hal.dinOut(raw, (int)k);

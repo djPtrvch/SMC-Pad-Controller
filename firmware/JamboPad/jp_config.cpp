@@ -117,7 +117,7 @@ bool deserializeDevice(const uint8_t *in, Device &d) {
     if (in[0] != FORMAT_VERSION) return false;
     d.side = in[1] == SIDE_LEFT ? SIDE_LEFT : SIDE_RIGHT;
     d.active = in[2] < PROFILES ? in[2] : 0;
-    d.thru = in[3] <= THRU_ALL ? in[3] : (uint8_t)THRU_CLOCK;
+    d.thru = in[3] <= THRU_CLOCK_ONLY ? in[3] : (uint8_t)THRU_CLOCK;
     d.controlsOut = in[4] ? 1 : 0;
     d.ble = in[5] & 1;
     d.sideAssigned = in[5] & 2;
@@ -225,11 +225,15 @@ size_t pack7(const uint8_t *in, size_t n, uint8_t *out) {
 
 size_t unpack7(const uint8_t *in, size_t n, uint8_t *out) {
     size_t o = 0;
-    for (size_t i = 0; i < n; i += 8) {
-        size_t len = n - i < 8 ? n - i : 8;
-        if (len < 2) break;
-        uint8_t hi = in[i];
-        for (size_t k = 1; k < len; k++) out[o++] = (uint8_t)((in[i + k] & 0x7F) | (((hi >> (k - 1)) & 1) << 7));
+    while (n) {
+        size_t len = n < 8 ? n : 8;
+        uint8_t hi = *in++;
+        if (len < 2 || (hi >> (len - 1))) return 0;
+        n -= len;
+        while (--len) {
+            out[o++] = (*in++ & 0x7F) | ((hi & 1) << 7);
+            hi >>= 1;
+        }
     }
     return o;
 }

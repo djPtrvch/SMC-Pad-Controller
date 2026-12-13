@@ -9,7 +9,7 @@ namespace jp {
 
 // Factory OTA builds have a distinct version from the open-smc-pad DFU build.
 #ifdef JAMBO_FACTORY_005
-static const uint8_t FW_MAJOR = 0, FW_MINOR = 9, FW_PATCH = 4;
+static const uint8_t FW_MAJOR = 0, FW_MINOR = 9, FW_PATCH = 5;
 #else
 static const uint8_t FW_MAJOR = 0, FW_MINOR = 7, FW_PATCH = 0;
 #endif
@@ -48,7 +48,7 @@ enum AftertouchMode : uint8_t { AT_OFF = 0, AT_CHANNEL = 1, AT_POLY = 2 };
 enum LedMode : uint8_t { LED_LOCAL = 0, LED_HOST = 1, LED_BOTH = 2 };
 enum LayerType : uint8_t { LAYER_OFF = 0, LAYER_CUSTOM = 1, LAYER_KEYS = 2 };
 enum KeysLayout : uint8_t { KEYS_CHROMATIC = 0, KEYS_IN_KEY = 1 };
-enum Thru : uint8_t { THRU_OFF = 0, THRU_CLOCK = 1, THRU_ALL = 2 };
+enum Thru : uint8_t { THRU_OFF = 0, THRU_CLOCK = 1, THRU_ALL = 2, THRU_NOTES = 3, THRU_CLOCK_ONLY = 4 };
 
 // One control (8 bytes on the wire). Meaning of a..d:
 //   pad     a = idle colour, b = pressed colour, c = host colour (palette 0..15)
@@ -126,7 +126,7 @@ void sanitize(Profile &p);              // clamps every field into its range
 // MIDI-safe 8-to-7 packing (each 7 bytes -> a byte of high bits, then the 7 low parts)
 size_t packedSize(size_t n);
 size_t pack7(const uint8_t *in, size_t n, uint8_t *out);
-size_t unpack7(const uint8_t *in, size_t n, uint8_t *out);     // returns bytes written
+size_t unpack7(const uint8_t *in, size_t n, uint8_t *out);     // bytes written, 0 for invalid packing
 
 // ------------------------------------------------------------------ defaults
 void defaultProfile(Profile &p, Side side);

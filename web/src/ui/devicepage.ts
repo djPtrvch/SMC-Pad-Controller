@@ -2,7 +2,7 @@ import { t } from '../i18n';
 // DEVICE: connect the pads (Web MIDI) or virtual ones, each unit's side and MIDI OUT, firmware.
 import { Device, DeviceError, SettingsServiceMissing, type PortPair, bluetoothLink, bluetoothSupported, midiLink, midiPorts, midiSupported, usbSupported } from '../device';
 import { DfuDevice } from '../dfu';
-import { PROFILES, Side, THRU_MODES, type Hello } from '../protocol';
+import { firmwareAtLeast, MIDI_OUT_MODES, MIDI_OUT_MODE_VALUES, PROFILES, Side, THRU_MODES, type Hello } from '../protocol';
 import { SimDevice } from '../sim';
 import { Unit, app, attach, changed, detach, flushProfiles, run, sideConflict, sideOccupied, swapSides } from '../state';
 import { field, h, pickFile, segmented, toggle } from './dom';
@@ -204,6 +204,8 @@ async function moveSide(u: Unit, side: Side) {
 function unitSettings(u: Unit): HTMLElement | null {
   if (!u.dev?.connected || !u.hello) return null;
   const hello = u.hello;
+  const exclusiveMidi = firmwareAtLeast(hello.fw, 9, 5);
+  const routes: readonly number[] = exclusiveMidi ? MIDI_OUT_MODE_VALUES : [0, 1, 2];
   return h('div', {},
     h('h3', {}, u.side === Side.LEFT ? 'LEFT UNIT' : 'RIGHT UNIT'),
     toggle('BLUETOOTH', !!hello.ble, (v) => {
@@ -214,14 +216,16 @@ function unitSettings(u: Unit): HTMLElement | null {
       });
     }, 'Bluetooth MIDI and settings without a cable; off saves the battery'),
     h('h3', {}, 'MIDI OUT (3.5 mm)'),
-    field('FROM THE APP', segmented(THRU_MODES, hello.thru, (v) => run('midi out', async () => {
-      await u.dev!.setMidiOut(v, hello.controlsOut);
-      hello.thru = v;
-    })), 'CLOCK: clock, start and stop from JAMbo (SYNC → MIDI CLOCK → SEND, CLOCK OUTPUT: ALL OUTPUTS); ALL: everything the app sends to this pad'),
-    toggle('PAD MESSAGES', !!hello.controlsOut, (v) => run('midi out', async () => {
+    field('FROM THE APP', segmented(exclusiveMidi ? MIDI_OUT_MODES : THRU_MODES, routes.indexOf(hello.thru), (v) => run('midi out', async () => {
+      await u.dev!.setMidiOut(routes[v], hello.controlsOut);
+      hello.thru = routes[v];
+    })), exclusiveMidi
+      ? 'NOTES: use the pad’s MIDI OUT as the track output in JAMbo. CLOCK ONLY: timing and transport from JAMbo SYNC.'
+      : 'CLOCK: clock, start and stop from JAMbo (SYNC → MIDI CLOCK → SEND, CLOCK OUTPUT: ALL OUTPUTS); ALL: everything the app sends to this pad'),
+    hello.thru === 4 ? null : toggle('PAD MESSAGES', !!hello.controlsOut, (v) => run('midi out', async () => {
       await u.dev!.setMidiOut(hello.thru, v ? 1 : 0);
       hello.controlsOut = v ? 1 : 0;
-    }), 'the pads, buttons and knobs also go to MIDI OUT'),
+    }), hello.thru === 3 ? 'the pad’s own notes also go to MIDI OUT' : 'the pads, buttons and knobs also go to MIDI OUT'),
     h('p', { class: 'hint' }, 'TRS type A or B is the wiring inside the pad, not a setting: use the matching adapter (or a switchable one).'),
     h('div', { class: 'row' },
       h('button', {

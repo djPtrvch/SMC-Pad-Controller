@@ -129,6 +129,10 @@ const RU: Record<string, string> = {
   'MIDI OUT (3.5 mm)': 'MIDI OUT (3,5 мм)', 'FROM THE APP': 'ИЗ ПРИЛОЖЕНИЯ', CLOCK: 'КЛОК', ALL: 'ВСЁ', OFF: 'ВЫКЛ',
   'CLOCK: clock, start and stop from JAMbo (SYNC → MIDI CLOCK → SEND, CLOCK OUTPUT: ALL OUTPUTS); ALL: everything the app sends to this pad':
     'КЛОК — клок, старт и стоп из JAMbo (SYNC → MIDI CLOCK → SEND, CLOCK OUTPUT: ALL OUTPUTS); ВСЁ — всё, что приложение шлёт этому пэду',
+  'CLOCK ONLY': 'ТОЛЬКО КЛОК', 'DIRECT': 'НАПРЯМУЮ', 'CLOCK + DIRECT': 'КЛОК + НАПРЯМУЮ',
+  'NOTES: use the pad’s MIDI OUT as the track output in JAMbo. CLOCK ONLY: timing and transport from JAMbo SYNC.':
+    'НОТЫ: выберите MIDI OUT пэда как выход дорожки в JAMbo. ТОЛЬКО КЛОК: синхронизация и транспорт из JAMbo SYNC.',
+  'the pad’s own notes also go to MIDI OUT': 'собственные ноты пэда тоже идут в MIDI OUT',
   'PAD MESSAGES': 'СООБЩЕНИЯ ПЭДА', 'the pads, buttons and knobs also go to MIDI OUT': 'пэды, кнопки и ручки тоже идут в MIDI OUT',
   'TRS type A or B is the wiring inside the pad, not a setting: use the matching adapter (or a switchable one).':
     'Тип TRS A или B — это проводка внутри пэда, а не настройка: нужен переходник того же типа (или переключаемый).',

@@ -724,6 +724,51 @@ static void testDinOut() {
     CHECK(hal.din.empty());
 }
 
+static void testExclusiveMidiOut() {
+    MockHal hal;
+    Engine e(hal);
+    e.begin(0);
+    Profile p = e.activeProfile();
+    p.startLayer = 0;
+    p.layer[0].type = LAYER_CUSTOM;
+    p.ctl[0] = {MSG_NOTE, 0, 60, MODE_MOMENTARY, 0, 0, 0, 0};
+    setProfile(e, e.device().active, p);
+    uint32_t now = 0;
+    auto direct = [&](std::vector<uint8_t> bytes) {
+        uint8_t packed[16];
+        const size_t size = pack7(bytes.data(), bytes.size(), packed);
+        feed(e, sysex(CMD_DIN_OUT, {packed, packed + size}), Engine::PORT_BLE_MIDI);
+    };
+    for (Engine::Port port : {Engine::PORT_USB, Engine::PORT_BLE_MIDI}) {
+        hal.din.clear();
+        feed(e, sysex(CMD_SET_MIDI_OUT, {THRU_CLOCK_ONLY, 1}), port);
+        feed(e, {0xFA, 0xF8, 0xFB, 0xFC, 0xFE, 0x90, 60, 127, 0xB0, 1, 100}, port);
+        e.knobEvent(0, 1);
+        hit(e, 0, 900, now);
+        direct({0x90, 60, 127});
+        CHECK(hal.din == std::vector<uint8_t>({0xFA, 0xF8, 0xFB, 0xFC}));
+
+        hal.din.clear();
+        feed(e, sysex(CMD_SET_MIDI_OUT, {THRU_NOTES, 1}), port);
+        feed(e, {0xFA, 0xF8, 0xFC, 0x90, 60, 127}, port); // ordinary feedback messages stay in the pad
+        direct({0xB0, 1, 100});
+        direct({0x90, 60, 127, 0xF8});
+        direct({0x90, 0x80, 127});
+        e.knobEvent(0, 1);
+        CHECK(hal.din.empty());
+        const std::vector<uint8_t> notes = {0x90, 60, 127, 0x80, 60, 0};
+        direct({0x90, 60, 127});
+        direct({0x80, 60, 0});
+        CHECK(hal.din == notes);
+        hal.din.clear();
+        hit(e, 0, 900, now);
+        CHECK(hal.din.size() == 6 && hal.din[0] == 0x90 && hal.din[3] == 0x80);
+        Engine restarted(hal);
+        restarted.begin(now);
+        CHECK(restarted.device().thru == THRU_NOTES && restarted.device().controlsOut);
+    }
+}
+
 static void writeVectors(const char *path) {
     FILE *f = std::fopen(path, "w");
     if (!f) { std::printf("cannot write %s\n", path); failures++; return; }
@@ -1208,6 +1253,7 @@ int main(int argc, char **argv) {
     testScalePick();
     testThru();
     testDinOut();
+    testExclusiveMidiOut();
     if (argc > 1) writeVectors(argv[1]);
     std::printf(failures ? "%d FAILED\n" : "all tests passed\n", failures);
     return failures ? 1 : 0;

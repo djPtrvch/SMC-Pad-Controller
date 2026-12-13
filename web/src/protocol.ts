@@ -23,6 +23,8 @@ export const LAYER_TYPES = ['OFF', 'CUSTOM', 'KEYS'] as const;   // a layer is a
 export const LAYER_OFF = 0, LAYER_CUSTOM = 1, LAYER_KEYS = 2;
 export const KEYS_LAYOUTS = ['CHROMATIC', 'IN KEY'] as const;
 export const THRU_MODES = ['OFF', 'CLOCK', 'ALL'] as const;
+export const MIDI_OUT_MODES = ['NOTES', 'CLOCK ONLY', 'DIRECT', 'CLOCK + DIRECT', 'ALL'] as const;
+export const MIDI_OUT_MODE_VALUES = [3, 4, 0, 1, 2] as const;
 export const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 // JAMbo's scales (Core/Model/Scales.swift), bit k = k semitones above the root
 export const SCALES: { name: string; short: string; mask: number }[] = [
