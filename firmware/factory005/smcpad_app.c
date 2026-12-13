@@ -7,6 +7,8 @@
 
 extern void jp_start(u32), jp_tick(u32), jp_pad(int, u16, u32);
 extern void jp_ble_reset(void);
+extern u8 smcpad_hw_button_pop(u16 *);
+extern s16 smcpad_hw_pad_delta(u8);
 extern void jp_knob(int, int), jp_buttons(u16, u32), jp_input(int, const u8 *, unsigned);
 static OS_SEM wake;
 static struct ble_midi_dec decoder;
@@ -50,34 +52,15 @@ void jp_send_midi(const u8 *m, int n) {
 static void task(void *unused) {
     static u8 buf[512];
     u8 calibrated = 0;
+    u16 buttons = 0;
     generation = ble_smcpad_conn_gen() - 1;
     jp_start(smcpad_hw_ms());
+    smcpad_hw_fast_wake(1);
     for (;;) {
         os_sem_pend(&wake, 1);
         clr_wdt();
         smcpad_hw_notified();
         u32 now = smcpad_hw_ms();
-        if (!calibrated && smcpad_hw_pad_calibrated()) {
-            smcpad_hw_pad_begin();
-            calibrated = 1;
-        }
-        if (calibrated) {
-            struct smcpad_hw_status status;
-            smcpad_hw_status(&status);
-            for (int p = 0; p < 16; ++p) {
-                int delta = (int)smcpad_hw_pad_raw(p) - smcpad_hw_pad_baseline(p);
-                if (status.polarity < 0) delta = -delta;
-                jp_pad(p, delta < 0 ? 0 : delta > 1023 ? 1023 : delta, now);
-            }
-            struct smcpad_pad_ev event;
-            while (smcpad_hw_pad_pop(&event)) {}
-        }
-        for (int k = 0; k < 8; ++k) {
-            int steps = (smcpad_hw_knob_count(k) - count[k]) / 2;
-            if (steps) { count[k] += steps * 2; jp_knob(k, steps); }
-        }
-        jp_buttons(smcpad_hw_buttons(), now);
-        usb_midi_poll(usb_message);
         if (generation != ble_smcpad_conn_gen()) {
             generation = ble_smcpad_conn_gen();
             pending_len = 0;
@@ -85,9 +68,26 @@ static void task(void *unused) {
             ble_midi_enc_init(&encoder, ble_smcpad_payload_max());
             ble_midi_dec_init(&decoder, ble_message, ble_sysex, NULL);
         }
+        while (smcpad_hw_button_pop(&buttons)) jp_buttons(buttons, now);
+        jp_buttons(buttons, now);
+        if (!calibrated && smcpad_hw_pad_calibrated()) {
+            smcpad_hw_pad_begin();
+            calibrated = 1;
+        }
+        if (calibrated) {
+            for (int p = 0; p < 16; ++p) {
+                int delta = smcpad_hw_pad_delta(p);
+                jp_pad(p, delta < 0 ? 0 : delta > 1023 ? 1023 : delta, now);
+            }
+        }
+        for (int k = 0; k < 8; ++k) {
+            int steps = (smcpad_hw_knob_count(k) - count[k]) / 2;
+            if (steps) { count[k] += steps * 2; jp_knob(k, steps); }
+        }
+        usb_midi_poll(usb_message);
         u32 len;
         u8 type;
-        while ((len = ble_smcpad_rx_pop(&type, buf, sizeof(buf)))) {
+        for (unsigned i = 0; i < 8 && (len = ble_smcpad_rx_pop(&type, buf, sizeof(buf))); ++i) {
             if (type == BLE_SMCPAD_RX_MIDI) ble_midi_dec_packet(&decoder, buf, len);
             else if (type == BLE_SMCPAD_RX_SINCO) jp_input(2, buf, len);
         }

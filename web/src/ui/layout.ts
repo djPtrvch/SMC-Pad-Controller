@@ -2,7 +2,7 @@
 // and the editors of a control, a layer and the KEYS scale.
 import {
   ACTIONS, ACT_KEYS, ACT_LAYER, ACT_MUTE, ACT_ROOT, ACT_SCALE, ACT_SEQ, ACT_TRACKS, BUTTONS, BUTTON_MODES, BUTTON_NAMES, CTL_BUTTON0, CTL_KNOB0, KEYS_LAYOUTS, KNOB_MODES, LAYERS, LAYER_CUSTOM, LAYER_KEYS, LAYER_OFF,
-  DIM_LED, SPECIAL_MODES, specialMapping, setSpecialMapping, LAYER_TYPES, MSG_ACTION, MSG_TYPES, NOTE_NAMES, PADS, PALETTE_NAMES, Profile, SCALES, Side, cssColor, isButton, isKnob,
+  firmwareAtLeast, DIM_LED, SPECIAL_MODES, specialMapping, setSpecialMapping, LAYER_TYPES, MSG_ACTION, MSG_TYPES, NOTE_NAMES, PADS, PALETTE_NAMES, Profile, SCALES, Side, cssColor, isButton, isKnob,
   isPad, keysNote, knobPosition, noteName, padAt, padPosition, paletteRgb,
 } from '../protocol';
 import { isPickerPreview, padPreview, pickerPadPreview, specialPadPreview } from '../pad-preview';
@@ -53,12 +53,15 @@ function shortMsg(p: Profile, ctl: number): string {
 }
 
 function supportsModes(u: Unit) {
-  const match = u.hello?.fw.match(/^0\.8\.(\d+)$/);
-  return !u.hello || !!match && Number(match[1]) >= 6 || !!u.sim;
+  return !u.hello || !!u.sim || firmwareAtLeast(u.hello.fw, 8, 6);
+}
+
+function padGridSlot(unit: Unit, row: number, col: number) {
+  return (unit.hello && !unit.sim && !firmwareAtLeast(unit.hello.fw, 9, 0) ? 3 - row : row) * 4 + col;
 }
 
 function supportsSpecialCC(u: Unit) {
-  return !u.hello || !!u.sim || u.hello.fw.startsWith('0.8.') && Number(u.hello.fw.split('.')[2]) >= 8;
+  return !u.hello || !!u.sim || firmwareAtLeast(u.hello.fw, 8, 8);
 }
 
 let inspectedPad: { side: Side; button: number; action: number; slot: number } | undefined;
@@ -69,8 +72,7 @@ function previewOf(u: Unit) {
 }
 
 function factoryBluetoothKey(u: Unit, ctl: number) {
-  const version = u.hello?.fw.match(/^0\.8\.(\d+)$/);
-  return ctl === CTL_BUTTON0 && !!version && Number(version[1]) >= 2;
+  return ctl === CTL_BUTTON0 && !!u.hello && firmwareAtLeast(u.hello.fw, 8, 2);
 }
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -93,7 +95,7 @@ function drawUnit(svg: SVGSVGElement, u: Unit, ox: number, onTap: (u: Unit, ctl:
     const [row, col] = isPad(ctl) ? padPosition(u.side, ctl % PADS) : [-1, -1];
     const sel = selected?.side === u.side && (selected.ctl === ctl ||
       inspectedPad?.side === u.side && inspectedPad.button === selected.ctl && inspectedPad.action === action &&
-      row >= 0 && inspectedPad.slot === (3 - row) * 4 + col);
+      row >= 0 && inspectedPad.slot === padGridSlot(u, row, col));
     const g = s('g', { class: 'ctl' + (sel ? ' sel' : '') });
     draw(g, now - (app.flash.get(`${u.side}:${ctl}`) ?? -1e9) < 600);
     g.addEventListener('pointerdown', () => onTap(u, ctl));
@@ -108,7 +110,7 @@ function drawUnit(svg: SVGSVGElement, u: Unit, ox: number, onTap: (u: Unit, ctl:
       // a pad as its LED shows it: dark when off, its colour (brightness = level) when lit
       let color = 0, level = 0, t1 = '', t2 = '';
       const [pr, pc] = padPosition(u.side, pad);
-      const slot = (3 - pr) * 4 + pc;                  // from the bottom-left, as the unit sits
+      const slot = padGridSlot(u, pr, pc);
       const special = specialPadPreview(p, u.side, action, slot, supportsSpecialCC(u));
       if (action !== undefined && isPickerPreview(action)) {
         const picker = pickerPadPreview(p, action, slot);
@@ -119,7 +121,7 @@ function drawUnit(svg: SVGSVGElement, u: Unit, ox: number, onTap: (u: Unit, ctl:
         t2 = `${special.type} ${special.number} · ch ${special.channel}`;
       } else if (keyboard) {
         const [row, col] = padPosition(u.side, pad);
-        const { note, kind } = keysNote(layer, ks.root, ks.mask, ks.octave, row, col);
+        const { note, kind } = keysNote(action === ACT_KEYS ? { ...layer, layout: 0 } : layer, ks.root, ks.mask, ks.octave, row, col);
         if (note >= 0) {
           color = flash ? 5 : 1;
           level = flash || kind ? 127 : DIM_LED;
@@ -186,7 +188,7 @@ function unitCard(u: Unit): HTMLElement {
     const { action } = previewOf(uu);
     if (isPad(ctl)) {
       const [row, col] = padPosition(uu.side, ctl % PADS);
-      const slot = (3 - row) * 4 + col;
+      const slot = padGridSlot(uu, row, col);
       const selected = app.selected;
       if (selected && selected.side === uu.side && action !== undefined &&
           specialPadPreview(profileOf(uu), uu.side, action, slot)) {

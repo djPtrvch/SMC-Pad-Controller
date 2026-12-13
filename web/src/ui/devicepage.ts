@@ -7,6 +7,7 @@ import { SimDevice } from '../sim';
 import { Unit, app, attach, changed, detach, flushProfiles, run, sideConflict, sideOccupied, swapSides } from '../state';
 import { field, h, pickFile, segmented, toggle } from './dom';
 import { installSection } from './install';
+import { padDiagnostics, stopPadDiagnostics } from './pad-diagnostics';
 import {
   chooseFactoryController, detectFactoryController, factoryBluetoothBusy, factoryEngineeringSection,
   factoryInstallSection, rememberSettingsController,
@@ -224,7 +225,7 @@ function unitSettings(u: Unit): HTMLElement | null {
     h('p', { class: 'hint' }, 'TRS type A or B is the wiring inside the pad, not a setting: use the matching adapter (or a switchable one).'),
     h('div', { class: 'row' },
       h('button', {
-        disabled: !usbSupported() || !!u.sim || hello.fw.startsWith('0.8.'),
+        disabled: !usbSupported() || !!u.sim || /^0\.(?:8|9)\./.test(hello.fw),
         onclick: () => run('update', async () => toBootloader(u, await bundledFirmware())),
       }, 'UPDATE FIRMWARE'),
     ),
@@ -306,9 +307,12 @@ export function devicePage(): HTMLElement {
   const engineering = h('details', { class: 'card', open: ui.engineeringOpen || ui.dfuStep !== 0,
     ontoggle: e => {
       const details = e.currentTarget as HTMLDetailsElement;
-      if (details.isConnected) ui.engineeringOpen = details.open;
+      if (!details.isConnected) return;
+      ui.engineeringOpen = details.open;
+      if (!details.open) stopPadDiagnostics();
     } },
     h('summary', {}, 'Engineering'),
+    padDiagnostics(),
     support(), manual, unitSettings(app.units[Side.LEFT]), unitSettings(app.units[Side.RIGHT]),
     factoryEngineeringSection(legacy, ui.dfuStep !== 0),
   );

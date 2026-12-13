@@ -168,7 +168,7 @@ async function connect(useUsb = false, recoveryOnly = false) {
 
 export async function rememberSettingsController(unit: Unit) {
   const selected = unit.dev?.link.bluetoothDevice
-  if (!selected || !unit.hello || !/^0\.8\.\d+$/.test(unit.hello.fw)) return
+  if (!selected || !unit.hello || !/^0\.(?:8|9)\.\d+$/.test(unit.hello.fw)) return
   // A standalone version probe may have left a different GATT connection open.
   if (device?.gatt?.connected && !selectedInSettings && device.id !== selected.id &&
       !app.units.some(u => u.dev?.connected && u.dev.link.bluetoothDevice?.id === device?.id))
@@ -221,7 +221,7 @@ export async function detectFactoryController(selected: BluetoothDevice, useUsb 
       throw loaderError
     }
   }
-  if (detected !== 'SMC-PAD_005' && detected !== 'JAMboPAD_000' && !/^0\.8\.\d+$/.test(detected)) {
+  if (detected !== 'SMC-PAD_005' && detected !== 'JAMboPAD_000' && !/^0\.(?:8|9)\.\d+$/.test(detected)) {
     selected.gatt?.disconnect()
     throw new Error(t('Unsupported firmware for factory OTA'))
   }
@@ -277,7 +277,7 @@ async function readPublishedManifest() {
     throw new Error(t('This build has no JAMboPAD factory OTA image'))
   }
   const { version, sha256, md5 } = await manifest.json()
-  if (typeof version !== 'string' || !/^0\.8\.\d+$/.test(version) ||
+  if (typeof version !== 'string' || !/^0\.(?:8|9)\.\d+$/.test(version) ||
       typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256) ||
       typeof md5 !== 'string' || !/^[0-9a-f]{32}$/.test(md5))
     throw new Error(t('Invalid JAMboPAD build manifest'))
@@ -382,7 +382,7 @@ async function verifyRestart(selected: BluetoothDevice, expected: string) {
 }
 
 function firmwareUnits() {
-  return app.units.filter(unit => unit.dev?.connected && unit.dev.link.bluetoothDevice && /^0\.8\.\d+$/.test(unit.hello?.fw ?? ''))
+  return app.units.filter(unit => unit.dev?.connected && unit.dev.link.bluetoothDevice && /^0\.(?:8|9)\.\d+$/.test(unit.hello?.fw ?? ''))
 }
 
 export function factoryInstallSection() {

@@ -8,7 +8,7 @@ int main(void)
     u32 rgb[SMCPAD_NUM_RGB] = {0};
     u8 frame[SMCPAD_WS_BUF_LEN];
     // A WS2812B variant can require 280 us of continuous low after a frame.
-    assert(SMCPAD_WS_TAIL * 8 >= 280 * 6);
+    assert(SMCPAD_WS_TAIL * 8 >= 280 * 8);
     for (u8 pad = 0; pad < SMCPAD_NUM_RGB; ++pad) {
         memset(rgb, 0xff, sizeof rgb);
         rgb[pad] = 0;

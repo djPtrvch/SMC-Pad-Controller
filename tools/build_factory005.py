@@ -10,7 +10,7 @@ from uuid import UUID
 
 ROOT = Path(__file__).resolve().parents[1]
 BOARD = Path("apps/spp_and_le/board/br25")
-VERSION = "0.8.9"
+VERSION = "0.9.0"
 
 
 def replace(text, old, new):
@@ -32,9 +32,11 @@ def main():
     for name in ("bt_button.h", "jp_board.cpp", "smcpad_app.c"):
         shutil.copyfile(ROOT / "firmware/factory005" / name, board / name)
 
-    # Latch each WS2812 frame with more than 280 us of low data at 6 MHz.
+    # Latch each WS2812 frame with at least 300 us of continuous low even at 8 MHz.
     logic = board / "smcpad_logic.h"
-    logic.write_text(replace(logic.read_text(), "SMCPAD_WS_TAIL          2", "SMCPAD_WS_TAIL          240"))
+    logic.write_text(replace(logic.read_text(), "SMCPAD_WS_TAIL          2", "SMCPAD_WS_TAIL          302"))
+    # A 5/8 duty cycle keeps T1H below 1 us as the LSB clock divider rounds.
+    logic.write_text(replace(logic.read_text(), "SMCPAD_WS_ONE           0xFC", "SMCPAD_WS_ONE           0xF8"))
     hw = board / "smcpad_hw.c"
     text = replace(hw.read_text(), "    if (p == 0) {\n        JL_PORTA->OUT &= ~A_BLED_COM0;\n"
                    "    } else if (p == 1) {\n        JL_PORTC->OUT &= ~C_BLED_COM1;\n    } else {\n"
@@ -46,7 +48,67 @@ def main():
         if (p == 0) JL_PORTA->OUT &= ~A_BLED_COM0;
         else JL_PORTC->OUT &= ~(p == 1 ? C_BLED_COM1 : C_BLED_COM2);
     }""")
+    # Keep ordered debounced edges even if the task is busy processing MIDI.
+    text = replace(text, "    u16 last_buttons;", """    volatile u8 edge_read, edge_write;
+    u16 edges[32];""")
+    text = replace(text, "    if (moved || changed) {", """    if (changed) {
+        u8 write = km.edge_write;
+        u8 next = (write + 1) & 31;
+        if (next != km.edge_read) {
+            km.edges[write] = km.db.state;
+            km.edge_write = next;
+        }
+    }
+    if (moved || changed) {""")
+    text = replace(text, "u16 smcpad_hw_buttons(void)", """u8 smcpad_hw_button_pop(u16 *state)
+{
+    u8 read = km.edge_read;
+    if (read == km.edge_write) {
+        local_irq_disable();
+        u16 current = km.db.state;
+        u8 empty = read == km.edge_write;
+        local_irq_enable();
+        if (empty) {
+            if (*state == current) return 0;
+            *state = current;
+            return 1;
+        }
+    }
+    *state = km.edges[read];
+    km.edge_read = (read + 1) & 31;
+    return 1;
+}
+
+u16 smcpad_hw_buttons(void)""")
+    # Preserve a complete transfer across runtime LSB clock changes.
+    text = replace(text, "static void smcpad_clock_enter(void)\n{\n}", """static void smcpad_clock_enter(void)
+{
+    if (hw_up && ws_busy)
+        while (!(JL_SPI1->CON & SPI_PND)) {}
+}""")
+    text = replace(text, "    JL_SPI1->CON |= SPI_CLR_PND;\n    JL_SPI1->ADR = (u32)ws_buf;",
+                   """    local_irq_disable();
+    JL_SPI1->CON |= SPI_CLR_PND;
+    JL_SPI1->ADR = (u32)ws_buf;""")
+    text = replace(text, "    ws_busy = 1;\n    return 1;", "    ws_busy = 1;\n    local_irq_enable();\n    return 1;")
+    start = text.index("            struct smcpad_pad_ev e;")
+    end = text.index("        } else if (pads.phase", start)
+    text = text[:start] + """            // Keep calibration and baseline tracking. The engine owns hit detection.
+            smcpad_pad_sample(&pad_state[pad], &pad_cfg, pads.polarity, res, NULL);
+""" + text[end:]
+    text = replace(text, "u16 smcpad_hw_pad_baseline(u8 pad)", """s16 smcpad_hw_pad_delta(u8 pad)
+{
+    s16 raw = pads.raw[pad] - (s16)(pad_state[pad].baseline_q4 >> 4);
+    return pads.polarity > 0 ? raw : -raw;
+}
+
+u16 smcpad_hw_pad_baseline(u8 pad)""")
     hw.write_text(text)
+    implementation = board / "smcpad_logic.c"
+    text = replace(implementation.read_text(), "            *vel = smcpad_velocity(c, p->peak);",
+                   "            if (vel) *vel = smcpad_velocity(c, p->peak);")
+    text = replace(text, "    if (delta >= p->pressure)", "    if (!vel) return SMCPAD_EV_NONE;\n    if (delta >= p->pressure)")
+    implementation.write_text(text)
     with TemporaryDirectory() as work:
         led_test = Path(work) / "test_factory_led_wire"
         subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-DSMCPAD_HOST_TEST",

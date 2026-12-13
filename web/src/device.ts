@@ -24,7 +24,8 @@ export type DeviceEvent =
   | { kind: 'profile'; index: number }
   | { kind: 'layer'; index: number }
   | { kind: 'bluetooth'; on: boolean }
-  | { kind: 'midi'; bytes: Uint8Array };
+  | { kind: 'midi'; bytes: Uint8Array }
+  | { kind: 'trace'; data: Uint8Array };
 
 export class DeviceError extends Error {}
 export class DeviceDisconnected extends DeviceError {
@@ -65,6 +66,9 @@ export class Device {
     }
     const d = m.data;
     switch (m.cmd) {
+      case 0x6a:
+        this.emit({ kind: 'trace', data: d });
+        return;
       case EV.PRESSURE: {
         const raw: number[] = [];
         for (let i = 0; i + 1 < d.length; i += 2) raw.push(d[i] | (d[i + 1] << 7));
@@ -195,6 +199,10 @@ export class Device {
   }
   setRgb(pad: number, rgb: number) {
     void Promise.resolve(this.link.send(sysex(CMD.SET_RGB, [pad, (rgb >> 17) & 127, (rgb >> 9) & 127, (rgb >> 1) & 127]))).catch(() => {});
+  }
+
+  diagnostic(target: number, value: number) {
+    return Promise.resolve(this.link.send(sysex(CMD.SET_RGB, [target, 0, 0, 0, value])));
   }
 
   private retire() {

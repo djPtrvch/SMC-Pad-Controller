@@ -21,6 +21,7 @@ struct PanelHal : jp::Hal {
     }
     int storeWrite(int, const void *, int length) override { return length; }
     void setBluetooth(bool on) override { radio = on; }
+    uint8_t ledIndex(int pad) const override { return uint8_t(pad); }
     void setSide(jp::Side) override {}
     void enterBootloader() override {}
 };
@@ -40,9 +41,11 @@ void jp_init_identity();
 const char *jp_device_name();
 void jp_tick(uint32_t);
 void jp_pad(int, uint16_t, uint32_t);
+void jp_input(int, const uint8_t *, unsigned);
 void jp_buttons(uint16_t, uint32_t);
 void jp_send_midi(const uint8_t *bytes, int count) { panelMidi.assign(bytes, bytes + count); }
 unsigned smcpad_hw_trs_write(const uint8_t *, unsigned count) { return count; }
+extern const uint8_t smcpad_rgb_chain_pos[16] = {11, 4, 2, 7, 10, 14, 6, 9, 0, 5, 15, 1, 13, 12, 8, 3};
 void smcpad_hw_rgb_set(uint8_t index, unsigned rgb) { padLights[index] = rgb; }
 void smcpad_hw_rgb_brightness(uint8_t) {}
 uint8_t smcpad_hw_rgb_show() { return 1; }
@@ -159,6 +162,22 @@ static void checkPhysicalLights(jp::Side side, uint8_t mode, uint8_t type) {
 }
 
 int main() {
+    // The diagnostic command bypasses the active profile and host feedback.
+    jp_start(0);
+    const auto testLED = [](uint8_t target, uint8_t color, uint32_t now) {
+        const uint8_t msg[] = {0xf0, 0x7d, 0x4a, 0x50, jp::CMD_SET_RGB, target, 0, 0, 0, color, 0xf7};
+        jp_input(jp::Engine::PORT_BLE_CFG, msg, sizeof msg);
+        jp_tick(now);
+    };
+    testLED(16, 34, 1);
+    for (unsigned rgb : padLights) assert(rgb == 0xff0000);
+    testLED(4, 23, 2);
+    for (int i = 0; i < jp::PADS; ++i)
+        assert(padLights[i] == (i == jp::padAt(jp::SIDE_RIGHT, 1, 0) ? jp::paletteRgb(7, jp::DIM_LED) : 0));
+    testLED(16, 0, 3);
+    for (unsigned rgb : padLights) assert(rgb == 0);
+    jp_tick(12100);
+
     for (const jp::Side side : {jp::SIDE_RIGHT, jp::SIDE_LEFT})
         for (const uint8_t mode : {jp::MODE_MOMENTARY, jp::MODE_TOGGLE})
             for (const uint8_t type : {jp::MSG_NOTE, jp::MSG_CC})

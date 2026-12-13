@@ -533,14 +533,14 @@ static void testRootPick(Side side) {
     const auto checkPicker = [&](int selected, int count) {
         e.tick(0);
         for (int slot = 0; slot < PADS; ++slot) {
-            const int pad = padAt(side, 3 - slot / 4, slot % 4);
+            const int pad = padAt(side, slot / 4, slot % 4);
             CHECK(hal.rgb[pad] == (slot >= count ? 0 : paletteRgb(slot == selected ? 5 : 1, 127)));
         }
     };
     checkPicker(0, 12);
     hal.out.clear();
     uint32_t t = 0;
-    int g = padAt(side, 2, 3);                                    // second row from the bottom, last: 4 + 3 = G
+    int g = padAt(side, 1, 3);                                    // second row from the top, last: 4 + 3 = G
     for (int k = 0; k < 5; k++) { e.padSample(g, 900, t); t += 3; }
     e.padSample(g, 0, t);
     CHECK(e.root() == 7);
@@ -552,7 +552,7 @@ static void testRootPick(Side side) {
     setProfile(e, 0, p);
     e.buttonEvent(b, true, t);
     checkPicker(0, SCALE_COUNT);
-    hit(e, padAt(side, 1, 2), 900, t); // Chromatic (slot 10)
+    hit(e, padAt(side, 2, 2), 900, t); // Chromatic (slot 10)
     CHECK(e.scaleMask() == SCALE_MASKS[10]);
     checkPicker(10, SCALE_COUNT);
     e.buttonEvent(b, false, t);
@@ -632,11 +632,11 @@ static void testScalePick() {
     e.buttonEvent(sb, true, 0);
     CHECK(e.pickingScale() && !e.pickingRoot());
     e.tick(0);
-    CHECK(hal.rgb[padAt(SIDE_LEFT, 3, 0)] == paletteRgb(5, 127));      // Major (scale 0): current
-    CHECK(hal.rgb[padAt(SIDE_LEFT, 1, 3)] == 0);                       // slot 11: no scale
+    CHECK(hal.rgb[padAt(SIDE_LEFT, 0, 0)] == paletteRgb(5, 127));      // Major (scale 0): current
+    CHECK(hal.rgb[padAt(SIDE_LEFT, 2, 3)] == 0);                       // slot 11: no scale
     hal.out.clear();
     uint32_t t = 0;
-    int minor = padAt(SIDE_LEFT, 3, 1);                                // slot 1: Minor
+    int minor = padAt(SIDE_LEFT, 0, 1);                                // slot 1: Minor
     for (int k = 0; k < 5; k++) { e.padSample(minor, 900, t); t += 3; }
     e.padSample(minor, 0, t);
     CHECK(e.scaleMask() == SCALE_MASKS[1]);
@@ -795,9 +795,9 @@ static void testProjectPadModes(Side side) {
     p.ctl[CTL_BUTTON0 + 5] = {MSG_ACTION, 0, ACT_TRACKS, MODE_TOGGLE, 0, 0, 0, 0};
     p.ctl[CTL_BUTTON0 + 6] = {MSG_ACTION, 0, ACT_KEYS, MODE_MOMENTARY, 0, 0, 0, 0};
     p.ctl[CTL_BUTTON0 + 7] = {MSG_ACTION, 0, ACT_OCT_UP, MODE_MOMENTARY, 0, 0, 0, 0};
-    const int first = padAt(side, 3, 0), second = padAt(side, 3, 1);
-    const int third = padAt(side, 3, 2), fourth = padAt(side, 3, 3);
-    const int last = padAt(side, 0, 3);
+    const int first = padAt(side, 0, 0), second = padAt(side, 0, 1);
+    const int third = padAt(side, 0, 2), fourth = padAt(side, 0, 3);
+    const int last = padAt(side, 3, 3);
     p.ctl[first].a = 34; // bright red
     p.ctl[second].a = 18; // dim red
     p.ctl[third].a = 0;
@@ -824,7 +824,7 @@ static void testProjectPadModes(Side side) {
     CHECK(hal.rgb[second] == 0);
     feed(e, {seq, 113, 127}, Engine::PORT_USB);
     e.tick(++now);
-    CHECK(hal.rgb[second] == 0xffffff);
+    CHECK(hal.rgb[second] == 0); // CC cannot establish a project snapshot.
     feed(e, {seq, 113, 0}, Engine::PORT_BLE_MIDI);
     e.tick(++now);
     CHECK(hal.rgb[second] == 0);
@@ -873,17 +873,18 @@ static void testProjectPadModes(Side side) {
     CHECK(hal.rgb[first] == 0xff0000);
     feed(e, {0x81, 37, 0}); // ordinary bank feedback remains independent of project state
 
+    const int key0 = padAt(side, 3, 0), key1 = padAt(side, 3, 1);
     button(6, true);
-    CHECK(hal.rgb[first] == 0xffffff && hal.rgb[second] == paletteRgb(1, DIM_LED));
+    CHECK(hal.rgb[key0] == 0xffffff && hal.rgb[key1] == paletteRgb(1, DIM_LED));
     hal.out.clear();
-    e.padSample(second, 900, now);
+    e.padSample(key1, 900, now);
     now += 20;
-    e.padSample(second, 900, now);
+    e.padSample(key1, 900, now);
     e.tick(now);
-    CHECK(hal.rgb[second] == 0xffc000 && (hal.last()[0] & 0xf0) == 0x90 && hal.last()[1] == 49);
+    CHECK(hal.rgb[key1] == 0xffc000 && (hal.last()[0] & 0xf0) == 0x90 && hal.last()[1] == 49);
     button(6, false);
-    CHECK(hal.rgb[second] == paletteRgb(2, DIM_LED) && (hal.last()[0] & 0xf0) == 0x80 && hal.last()[1] == 49);
-    e.padSample(second, 0, ++now);
+    CHECK(hal.rgb[key1] == 0 && (hal.last()[0] & 0xf0) == 0x80 && hal.last()[1] == 49);
+    e.padSample(key1, 0, ++now);
     tap(7);
     CHECK(e.octave() == 4 && hal.last() == sysex(EV_OCTAVE, {4}));
     tap(5);
@@ -891,7 +892,7 @@ static void testProjectPadModes(Side side) {
     // Same frames as ControllerTests.testProjectSnapshotAndControlEvents.
     const std::vector<uint8_t> sixteen = {0xf0, 0x7d, 0x4a, 0x50, 0x13, 16, 14, 0, 0, 1, 1, 2, 2, 0, 0, 0xf7};
     const std::vector<uint8_t> fourteen = {0xf0, 0x7d, 0x4a, 0x50, 0x13, 14, 13, 0, 64, 0, 127, 2, 2, 0, 0, 0xf7};
-    const int penultimate = padAt(side, 0, 2);
+    const int penultimate = padAt(side, 3, 2);
     for (auto port : {Engine::PORT_BLE_MIDI, Engine::PORT_USB}) {
         hal.out.clear();
         feed(e, sixteen, port);
@@ -909,6 +910,41 @@ static void testProjectPadModes(Side side) {
     hal.out.clear();
     hit(e, first, 900, now);
     CHECK(hal.out.size() == 2 && hal.out.front() == std::vector<uint8_t>({tracks, 36, 127}));
+
+    tap(5); // leave Tracks
+    for (const uint8_t mode : {ACT_SEQ, ACT_MUTE, ACT_TRACKS}) {
+        const int b = 3 + mode - ACT_SEQ;
+        button(b, true);
+        const unsigned cc = mode == ACT_SEQ ? 112 : 36;
+        const unsigned status = mode == ACT_SEQ ? seq : mode == ACT_MUTE ? mute : tracks;
+        project({16, 4, 16, 0, 0, 4, 16, 16, 0, 0, 5}, Engine::PORT_BLE_MIDI);
+        for (int slot = 0; slot < PADS; ++slot) {
+            const int pad = padAt(side, slot / 4, slot % 4);
+            hal.out.clear();
+            hit(e, pad, 900, now);
+            CHECK(hal.out.size() == 2);
+            CHECK(hal.out.front() == std::vector<uint8_t>({uint8_t(status), uint8_t(cc + slot), 127}));
+            CHECK(hal.last() == std::vector<uint8_t>({uint8_t(status), uint8_t(cc + slot), 0}));
+        }
+        if (mode == ACT_SEQ) {
+            const int target = padAt(side, 2, 3); // 12
+            hal.out.clear();
+            e.padSample(first, 900, ++now);
+            hit(e, target, 900, now);
+            hit(e, target, 900, now);
+            e.padSample(first, 0, ++now);
+            CHECK(hal.out.size() == 3 && hal.last() == sysex(EV_LENGTH, {12, 5}));
+            hal.out.clear();
+            e.padSample(first, 900, ++now);
+            project({16, 4, 16, 0, 0, 4, 16, 16, 0, 0, 6}, Engine::PORT_BLE_MIDI);
+            hit(e, target, 900, now);
+            hit(e, target, 900, now);
+            e.padSample(first, 0, ++now);
+            CHECK(hal.out.size() == 2 && hal.last() == std::vector<uint8_t>({seq, 112, 1}));
+        }
+        button(b, false);
+        if (mode != ACT_MUTE) tap(b);
+    }
 
     Engine restarted(hal);
     restarted.begin(now);
@@ -955,7 +991,7 @@ static void testSavedPadActions(Side side) {
                 hit(engine, pad, 900, now);
                 const int ch = action == ACT_LAYER ? 8 : action == ACT_KEYS ?
                     engine.activeProfile().layer[0].channel : (side == SIDE_LEFT ? 10 : 13) + action - ACT_SEQ;
-                const int note = action == ACT_LAYER ? 80 : action == ACT_KEYS ? 48 : 36;
+                const int note = action == ACT_LAYER ? 80 : action == ACT_KEYS ? 48 : 48;
                 CHECK(hal.out.size() == 2 && hal.out.front()[0] == ((action >= ACT_SEQ ? 0xb0 : 0x90) | ch) && hal.out.front()[1] == note);
                 engine.buttonEvent(3, mode == MODE_TOGGLE, ++now);
                 if (mode == MODE_TOGGLE) engine.buttonEvent(3, false, ++now);

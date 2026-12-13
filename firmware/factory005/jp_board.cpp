@@ -25,6 +25,7 @@ uint32_t ble_smcpad_connected(void);
 void ble_smcpad_switch_peer(void);
 uint8_t ble_smcpad_handoff_pending(void);
 void smcpad_hw_rgb_brightness(uint8_t);
+extern const uint8_t smcpad_rgb_chain_pos[16];
 }
 
 namespace {
@@ -58,7 +59,8 @@ public:
     void buttonLed(int b, bool on) override {
         if (b == factory005::BluetoothButton) return;
         const uint16_t mask = 1u << b;
-        lights = on ? lights | mask : lights & ~mask;
+        if (bool(lights & mask) == on) return;
+        lights ^= mask;
         publishLights();
     }
     void setBluetoothLed(bool on) {
@@ -71,6 +73,7 @@ public:
         return syscfg_write(k, const_cast<void *>(b), n);
     }
     void setBluetooth(bool on) override { ble_smcpad_set_enabled(on); }
+    uint8_t ledIndex(int pad) const override { return smcpad_rgb_chain_pos[pad]; }
     void setSide(jp::Side side) override { reportedSide = side; }
     // Factory OTA runs inside the active RCSP server. There is no DFU runtime.
     void enterBootloader() override { setBluetooth(true); }

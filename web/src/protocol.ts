@@ -379,3 +379,9 @@ export function parseSysex(m: Uint8Array): { cmd: number; data: Uint8Array } | n
 }
 
 export interface Hello { fw: string; format: number; side: Side; active: number; profiles: number; thru: number; controlsOut: number; layer: number; ble: number; sideAssigned?: boolean }
+
+
+export function firmwareAtLeast(version: string, minor: number, patch: number): boolean {
+  const match = /^0\.(\d+)\.(\d+)$/.exec(version);
+  return !!match && (Number(match[1]) > minor || Number(match[1]) === minor && Number(match[2]) >= patch);
+}

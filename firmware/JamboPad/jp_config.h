@@ -9,7 +9,7 @@ namespace jp {
 
 // Factory OTA builds have a distinct version from the open-smc-pad DFU build.
 #ifdef JAMBO_FACTORY_005
-static const uint8_t FW_MAJOR = 0, FW_MINOR = 8, FW_PATCH = 9;
+static const uint8_t FW_MAJOR = 0, FW_MINOR = 9, FW_PATCH = 0;
 #else
 static const uint8_t FW_MAJOR = 0, FW_MINOR = 7, FW_PATCH = 0;
 #endif
@@ -138,7 +138,7 @@ uint8_t pressureLevel(const Sensitivity &s, int pad, uint16_t raw);
 // ------------------------------------------------------------------ KEYS
 // The note of a pad (visual position) in a KEYS layer; -1 outside 0..127.
 // kind: 0 outside the scale, 1 in the scale, 2 the root.
-int keysNote(const Layer &l, int root, uint16_t mask, int octave, int row, int col, int &kind);
+int keysNote(const Layer &l, int root, uint16_t mask, int octave, int row, int col, int &kind, bool allNotes = false);
 
 // ------------------------------------------------------------------ geometry
 // Visual position as the unit sits on the desk (row 0 = top, column 0 = left), with the
