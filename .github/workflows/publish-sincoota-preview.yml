@@ -31,10 +31,10 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: factory005
-          run-id: 49044390432
+          run-id: 49079290772
           github-token: ${{ github.token }}
           path: factory005
-      - name: Build only the web configurator with the published firmware
+      - name: Build only the web configurator with the tested firmware
         run: |
           set -euo pipefail
           mkdir -p previous web/public
@@ -57,7 +57,8 @@ jobs:
           grep -lF "Hold Bluetooth for one second" dist/assets/*.js
           grep -lF "Select the Bluetooth device to try again." dist/assets/*.js
           grep -lF "FIRST CC" dist/assets/*.js
-          grep -lF "palette-pair" dist/assets/*.js
+          grep -lF "SWITCH" dist/assets/*.js
+          grep -lF "This CC range also matches assignments on the other controller." dist/assets/*.js
           grep -lF "Button LED" dist/assets/*.js
           grep -lF "CONNECT USB" dist/assets/*.js
           grep -lF "Controller for firmware operations" dist/assets/*.js
@@ -72,9 +73,9 @@ jobs:
           sha256sum dist/factory005/app.bin
           cmp ../factory005/app.bin dist/factory005/app.bin
           cmp ../factory005/manifest.json dist/factory005/manifest.json
-          test "$(jq -r .version dist/factory005/manifest.json)" = 0.9.0
-          test "$(jq -r .sha256 dist/factory005/manifest.json)" = 4eb11eb19ab5da97f8752dfd8468f408be12a0997d72ca3adebe6afb61ee5cef
-          echo '4eb11eb19ab5da97f8752dfd8468f408be12a0997d72ca3adebe6afb61ee5cef  dist/factory005/app.bin' | sha256sum --check
+          test "$(jq -r .version dist/factory005/manifest.json)" = 0.9.1
+          test "$(jq -r .sha256 dist/factory005/manifest.json)" = e7096583ae6739cf59b6d07571022d96a2fa063ec3893c97a7de781bb9a2a83f
+          echo 'e7096583ae6739cf59b6d07571022d96a2fa063ec3893c97a7de781bb9a2a83f  dist/factory005/app.bin' | sha256sum --check
       - name: Verify the stable files and add the test route
         run: |
           set -euo pipefail
