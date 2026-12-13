@@ -23,7 +23,7 @@ struct MockHal : Hal {
     bool boot = false;
     void midiOut(const uint8_t *m, int n) override { out.emplace_back(m, m + n); }
     void padRgb(int p, uint32_t c) override { rgb[p] = c; }
-    void padShow(bool, bool) override { shows++; }
+    void padShow(bool) override { shows++; }
     void buttonLed(int b, bool on) override { led[b] = on; }
     int storeRead(int key, void *buf, int len) override {
         auto it = store.find(key);
@@ -865,6 +865,16 @@ static void testProjectPadModes(Side side) {
     CHECK(hal.rgb[first] == 0xffc000 && hal.rgb[fourth] == paletteRgb(1, DIM_LED));
     project({2, 1, 0, 0, 0, 127, 0, 0, 0, 0}, Engine::PORT_USB);
     CHECK(hal.rgb[first] == paletteRgb(1, DIM_LED) && hal.rgb[second] == 0xffc000 && !hal.rgb[third]);
+    for (const Engine::Port port : {Engine::PORT_USB, Engine::PORT_BLE_MIDI}) {
+        project({2, 1, 0, 0, 0, 127, 0, 0, 0, 0, 5, 7, 0, 0}, port);
+        CHECK(hal.rgb[first] == 0x363636 && hal.rgb[second] == 0xffff30 && !hal.rgb[third]);
+        project({2, 1, 0, 0, 0, 127, 0, 0, 0, 0, 5, 0, 0, 0}, port);
+        CHECK(hal.rgb[first] == paletteRgb(1, DIM_LED) && hal.rgb[second] == 0xffc000);
+        project({2, 1, 0, 0, 0, 127, 0, 0, 0, 0, 5, 3, 0, 0}, port);
+        project({2, 1, 0, 0, 0, 127, 0, 0, 0, 0, 5}, port);
+        CHECK(hal.rgb[first] == paletteRgb(1, DIM_LED) && hal.rgb[second] == 0xffc000);
+    }
+
     hal.out.clear();
     hit(e, second, 900, now);
     CHECK(hal.out.front() == std::vector<uint8_t>({tracks, 37, 127}));

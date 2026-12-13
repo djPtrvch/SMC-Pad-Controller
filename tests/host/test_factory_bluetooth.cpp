@@ -12,7 +12,7 @@ struct PanelHal : jp::Hal {
     void midiOut(const uint8_t *data, int length) override { message.assign(data, data + length); }
     void dinOut(const uint8_t *, int) override {}
     void padRgb(int, uint32_t) override {}
-    void padShow(bool, bool) override {}
+    void padShow(bool) override {}
     void buttonLed(int, bool) override {}
     int storeRead(int key, void *data, int length) override {
         if (key != jp::STORE_DEVICE || length != jp::DEVICE_BYTES) return -1;

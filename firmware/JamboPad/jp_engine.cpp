@@ -117,11 +117,7 @@ void Engine::prepareProfileChange(const Profile *next) {
         if (memcmp(&p.ctl[c], &next->ctl[c], sizeof(Control)) != 0)
             memmove(modeButtons + i, modeButtons + i + 1, --modeDepth - i);
     }
-    if (seqDown) {
-        for (int slot = 0; slot < PADS; ++slot)
-            if (seqDown & (1u << slot)) sendSpecialCC(slot, 1);
-        seqDown = 0;
-    }
+    cancelSequencerPads();
     lengthPad = -1;
     for (int c = 0; c < CTL_KNOB0; ++c) {
         if (next && sameBinding(p.ctl[c], next->ctl[c])) continue;
@@ -171,9 +167,7 @@ void Engine::applyMode() {
     }
     if (mode != padMode || layer != curLayer) {
         releaseKeys();
-        for (int slot = 0; slot < PADS; ++slot)
-            if (seqDown & (1u << slot)) sendSpecialCC(slot, 1);
-        seqDown = 0;
+        cancelSequencerPads();
         memset(menuPad, 0, sizeof menuPad);
         lengthPad = -1;
     }
@@ -222,6 +216,12 @@ int Engine::gridSlot(int pad) const {
     int row, col;
     padPosition((Side)dev.side, pad, row, col);
     return row * 4 + col;
+}
+
+void Engine::cancelSequencerPads() {
+    for (int slot = 0; slot < PADS; ++slot)
+        if (seqDown & (1u << slot)) sendSpecialCC(slot, 1);
+    seqDown = 0;
 }
 
 void Engine::sendSpecialCC(int slot, uint8_t value) {
@@ -658,7 +658,7 @@ void Engine::midiReset(Port port) {
     if (projectPort != port) return;
     projectPort = PORTS;
     projectContext = 127;
-    tracks = stepCount = muted = steps = 0;
+    tracks = stepCount = muted = steps = trackFlashes = 0;
     selectedTrack = playhead = 127;
     ledDirty = true;
 }
@@ -737,6 +737,11 @@ void Engine::handleShort(uint8_t status, uint8_t d1, uint8_t d2) {
             knobVal[k] = (uint8_t)clampInt(value, lo, hi);
         }
     }
+}
+
+// Decode the three project masks with one routine to fit the factory OTA slot.
+__attribute__((noinline)) static uint16_t projectMask(const uint8_t *data) {
+    return data[0] | data[1] << 7 | data[2] << 14;
 }
 
 void Engine::handleSysex(const uint8_t *m, int len, Port port) {
@@ -890,14 +895,16 @@ void Engine::handleSysex(const uint8_t *m, int len, Port port) {
             reply(cmd, ST_OK);
             break;
         case CMD_PROJECT:
-            if (port == PORT_BLE_CFG || (n != 10 && n != 11) || pl[0] > 16 || pl[6] > 16 || pl[4] > 3 || pl[9] > 3) break;
-            projectContext = n == 11 ? pl[10] : 127;
+            if (port == PORT_BLE_CFG || (n != 10 && n != 11 && n != 14) ||
+                pl[0] > 16 || pl[6] > 16 || (pl[4] | pl[9]) > 3) break;
+            projectContext = n == 10 ? 127 : pl[10];
+            trackFlashes = n == 14 ? projectMask(pl + 11) : 0;
             tracks = pl[0];
             selectedTrack = pl[1];
-            muted = pl[2] | pl[3] << 7 | pl[4] << 14;
+            muted = projectMask(pl + 2);
             playhead = pl[5];
             stepCount = pl[6];
-            steps = pl[7] | pl[8] << 7 | pl[9] << 14;
+            steps = projectMask(pl + 7);
             projectPort = port;
 #ifdef JAMBO_FACTORY_005
             if (tracePort != PORTS) sendSysex(EV_TRACE, pl, n);
@@ -984,8 +991,12 @@ uint32_t Engine::specialColor(int slot) const {
 #endif
     }
     if (slot >= tracks) return 0;
-    if (padMode == ACT_MUTE) return paletteRgb(2, (muted & (1u << slot)) ? 127 : DIM_LED);
-    return slot == selectedTrack ? paletteRgb(5, 127) : paletteRgb(1, DIM_LED);
+    const unsigned bit = 1u << slot;
+    if (padMode == ACT_MUTE) return (muted & bit) ? 0xFF0000 : 0x180000;
+    // One yellow plus 15 white flashes still fits the board's all-white budget.
+    const bool flash = trackFlashes & bit;
+    if (slot == selectedTrack) return flash ? 0xFFFF30 : 0xFFC000;
+    return flash ? 0x363636 : 0x181818;
 }
 
 uint32_t Engine::padColor(int pad) {
@@ -1035,11 +1046,10 @@ void Engine::updateLeds() {
     const Profile &p = prof[dev.active];
     for (int pad = 0; pad < PADS; pad++) hal.padRgb(pad, padColor(pad));
 #ifdef JAMBO_FACTORY_005
-    // Keep the all-white power limit fixed across sequencer frames.
-    hal.padShow(padMode == ACT_SEQ && !menu && diagPad == 127, forcePadFrame);
+    hal.padShow(forcePadFrame);
     forcePadFrame = false;
 #else
-    hal.padShow(false, false);
+    hal.padShow(false);
 #endif
     for (int b = 0; b < BUTTONS; b++) {
         int ctl = CTL_BUTTON0 + b;

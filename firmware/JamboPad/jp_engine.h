@@ -11,7 +11,7 @@ public:
     virtual void midiOut(const uint8_t *msg, int len) = 0;      // USB: one complete MIDI message
     virtual void dinOut(const uint8_t *msg, int len) = 0;       // 3.5 mm MIDI OUT: raw bytes
     virtual void padRgb(int pad, uint32_t rgb) = 0;             // shown by padShow()
-    virtual void padShow(bool, bool) = 0;
+    virtual void padShow(bool) = 0;
     virtual void buttonLed(int button, bool on) = 0;
     virtual int storeRead(int key, void *buf, int len) = 0;     // bytes read, <= 0: none
     virtual int storeWrite(int key, const void *buf, int len) = 0;
@@ -87,7 +87,7 @@ private:
     uint8_t modeDepth = 0;
     uint8_t padMode = 0; // zero means the current bank
     uint8_t tracks = 0, selectedTrack = 127, stepCount = 0, playhead = 127;
-    uint16_t muted = 0, steps = 0;
+    uint16_t muted = 0, steps = 0, trackFlashes = 0;
     Port projectPort = PORTS;
     uint16_t seqDown = 0;
     int8_t lengthPad = -1;
@@ -162,6 +162,7 @@ private:
     const Layer &keyboardLayer() const;
     int gridSlot(int pad) const;
     void specialPad(int pad, uint32_t now);
+    void cancelSequencerPads();
     void sendSpecialCC(int slot, uint8_t value);
     uint32_t specialColor(int slot) const;
     void selectProfile(int i);

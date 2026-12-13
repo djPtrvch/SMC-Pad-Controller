@@ -50,7 +50,7 @@ public:
         rgbLoad += (rgb >> 16) + ((rgb >> 8) & 255) + (rgb & 255);
         smcpad_hw_rgb_set(p, rgb);
     }
-    void padShow(bool, bool force) override {
+    void padShow(bool force) override {
         if (force) smcpad_hw_rgb_refresh();
         dirty = true;
     }
