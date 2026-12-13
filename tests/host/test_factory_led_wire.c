@@ -74,6 +74,19 @@ int main(void)
         }
     }
 
+    // Fixed sequencer colours go through the same SPI path at unit scale.
+    const u32 seq_rgb[] = {0, 0x020202, 0x404040, 0x785a00};
+    const u32 seq_grb[] = {0, 0x020202, 0x404040, 0x5a7800};
+    for (int pad = 0; pad < 4; ++pad) rgb[pad] = seq_rgb[pad];
+    smcpad_ws_encode(frame, rgb, 255);
+    for (int pad = 0; pad < 4; ++pad) {
+        u32 grb = 0;
+        const int start = SMCPAD_WS_LEAD + smcpad_rgb_chain_pos[pad] * 24;
+        for (int bit = 0; bit < 24; ++bit)
+            grb = (grb << 1) | (frame[start + bit] == SMCPAD_WS_ONE);
+        assert(grb == seq_grb[pad]);
+    }
+
     u8 phase[SMCPAD_BLED_PHASES];
     const u8 positions[SMCPAD_NUM_BUTTONS] = {0x22, 0x21, 0x20, 0x10, 0x03, 0x12, 0x01, 0x11, 0x02, 0x00};
     for (int b = 0; b < SMCPAD_NUM_BUTTONS; ++b) {

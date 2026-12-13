@@ -10,7 +10,7 @@ from uuid import UUID
 
 ROOT = Path(__file__).resolve().parents[1]
 BOARD = Path("apps/spp_and_le/board/br25")
-VERSION = "0.9.2"
+VERSION = "0.9.3"
 
 
 def replace(text, old, new):

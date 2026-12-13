@@ -236,9 +236,9 @@ void Engine::specialPad(int pad, uint32_t now) {
         if (slot != 0 && padState[first] == PAD_HELD && menuPad[first]) {
             const bool samePage = lengthContext == projectContext;
             const bool doubleTap = lengthPad == slot && now - lengthAt <= 400;
-            // JAMbo copies an active first step on the first tap, then undoes that copy
+            // JAMbo copies the held first step on the first tap, then undoes that copy
             // if a second tap changes the length. An out-of-range pad only sets length.
-            const bool copy = samePage && !doubleTap && (seqDown & steps & 1) && slot < stepCount;
+            const bool copy = samePage && !doubleTap && (seqDown & 1) && slot < stepCount;
             if (!copy && (seqDown & 1)) {
                 sendSpecialCC(0, 1);
                 seqDown &= ~1u;
@@ -974,8 +974,14 @@ uint32_t Engine::specialColor(int slot) const {
     if (projectPort == PORTS) return 0;
     if (padMode == ACT_SEQ) {
         if (slot >= stepCount) return 0;
+#ifdef JAMBO_FACTORY_005
+        // Reserve room for one brighter playhead in the worst case of 15 white pads.
+        if (slot == playhead) return 0x785A00;
+        return (steps & (1u << slot)) ? 0x404040 : 0x020202;
+#else
         if (slot == playhead) return paletteRgb(5, 127);
         return paletteRgb(1, (steps & (1u << slot)) ? 127 : 4);
+#endif
     }
     if (slot >= tracks) return 0;
     if (padMode == ACT_MUTE) return paletteRgb(2, (muted & (1u << slot)) ? 127 : DIM_LED);

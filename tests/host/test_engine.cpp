@@ -842,9 +842,11 @@ static void testProjectPadModes(Side side) {
     hit(e, fourth, 900, now);
     hit(e, fourth, 900, now);
     e.padSample(first, 0, ++now);
-    CHECK(hal.out.size() == 3 && hal.last() == sysex(EV_LENGTH, {4}));
+    CHECK(hal.out.size() == 5 && hal.last() == sysex(EV_LENGTH, {4}));
     CHECK(hal.out[0] == std::vector<uint8_t>({seq, 112, 127}));
-    CHECK(hal.out[1] == std::vector<uint8_t>({seq, 112, 1}));
+    CHECK(hal.out[1] == std::vector<uint8_t>({seq, 115, 127}));
+    CHECK(hal.out[2] == std::vector<uint8_t>({seq, 115, 0}));
+    CHECK(hal.out[3] == std::vector<uint8_t>({seq, 112, 1}));
 
     button(4, true);
     CHECK(hal.rgb[third] == 0xff0000 && hal.rgb[first] == paletteRgb(2, DIM_LED));
@@ -932,7 +934,7 @@ static void testProjectPadModes(Side side) {
             hit(e, target, 900, now);
             hit(e, target, 900, now);
             e.padSample(first, 0, ++now);
-            CHECK(hal.out.size() == 3 && hal.last() == sysex(EV_LENGTH, {12, 5}));
+            CHECK(hal.out.size() == 5 && hal.last() == sysex(EV_LENGTH, {12, 5}));
             project({16, 4, 16, 0, 0, 4, 16, 1, 0, 0, 5}, Engine::PORT_BLE_MIDI);
             hal.out.clear();
             e.padSample(first, 900, ++now);

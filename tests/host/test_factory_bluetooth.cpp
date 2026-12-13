@@ -203,22 +203,27 @@ int main() {
     const auto draw = [&](unsigned now) {
         jp_input(jp::Engine::PORT_BLE_MIDI, snapshot, sizeof snapshot);
         jp_tick(now);
-        assert(brightness == 64);
+        assert(brightness == 255);
+        unsigned load = 0;
+        for (unsigned rgb : padLights) load += (rgb >> 16) + ((rgb >> 8) & 255) + (rgb & 255);
+        assert(load * 256 <= 16 * 3 * 255 * 65);
     };
     const int top = jp::padAt(jp::SIDE_RIGHT, 0, 0);
     const int next = jp::padAt(jp::SIDE_RIGHT, 0, 1);
     draw(3);
-    assert(padLights[top] == 0xffc000 && padLights[next] == 0xffffff);
+    assert(padLights[top] == 0x785a00 && padLights[next] == 0x404040);
     snapshot[6] = 1; // different track, just one active step
     snapshot[12] = 1;
     snapshot[13] = snapshot[14] = 0;
     snapshot[10] = 1; // playhead on a dim step
     draw(4);
-    assert(padLights[top] == 0xffffff && padLights[next] == 0xffc000);
+    assert(padLights[top] == 0x404040 && padLights[next] == 0x785a00);
     snapshot[10] = 127;
-    snapshot[11] = 1;
     draw(5);
-    assert(padLights[top] == 0xffffff && padLights[next] == 0);
+    assert(padLights[top] == 0x404040 && padLights[next] == 0x020202);
+    snapshot[11] = 1;
+    draw(6);
+    assert(padLights[top] == 0x404040 && padLights[next] == 0);
 
     factory005::BluetoothPanel panel(100);
     assert(!panel.sampleDue(119));
