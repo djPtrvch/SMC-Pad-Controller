@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { BLE_SERVICE, SettingsServiceMissing, bluetoothLink } from './device'
-import { FactoryLoaderCandidate, factoryVersion } from './factory-device'
+import { FactoryLoaderCandidate, factoryVersion, isFirmwareUpdateAvailable } from './factory-device'
 import { CMD, REPLY, sysex } from './protocol'
 import { makePacket } from './sinco'
 
@@ -99,4 +99,18 @@ it('confirms 0.8.0 using the USB response to the selected BLE device’s HELLO',
   })
   await expect(factoryVersion(device, true, true, true)).resolves.toBe('0.8.0')
   expect(ch.startNotifications).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['0.8.9', '0.9.0', true],
+  ['0.9.0', '0.9.1', true],
+  ['0.9.9', '0.9.10', true],
+  ['0.9.0', '0.9.0', false],
+  ['0.9.0', '0.8.9', false],
+  ['0.9.10', '0.9.9', false],
+  ['0.9.10', '1.0.0', true],
+  ['1.0.0', '0.9.10', false],
+  ['0.9', '0.9.1', false],
+])('offers an OTA update from %s to %s only when the target is newer', (installed, target, available) => {
+  expect(isFirmwareUpdateAvailable(installed, target)).toBe(available)
 })

@@ -3,7 +3,10 @@ name: Publish 005 test page
 on:
   push:
     branches: [sincoota-005]
-    paths: [.github/workflows/publish-sincoota-preview.yml]
+    paths:
+      - .github/workflows/publish-sincoota-preview.yml
+      - web/src/factory-device.ts
+      - web/src/ui/factory-install.ts
 
 permissions:
   actions: read

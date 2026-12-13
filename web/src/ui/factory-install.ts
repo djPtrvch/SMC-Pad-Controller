@@ -1,7 +1,7 @@
 import { cachedStock005 } from '../stock-cache'
 import { withBleDeadline } from '../ble-deadline'
 import { bluetoothSupported, chooseSettingsDevice, DeviceDisconnected, midiSupported } from '../device'
-import { FactoryLoaderCandidate, factoryVersion, versionBeforeOta } from '../factory-device'
+import { FactoryLoaderCandidate, factoryVersion, isFirmwareUpdateAvailable, versionBeforeOta } from '../factory-device'
 import { assembleFactoryImage } from '../factory-image'
 import { t } from '../i18n'
 import { diagnoseRcsp, installFromFactoryLoader, isStockRecoveryLoader, isStockRecoveryName, restoreStockFromLoader, transferUfw, type SelectLoader } from '../rcsp-ota'
@@ -392,7 +392,7 @@ export function factoryInstallSection() {
   const loader = recoveryDevice
   const installLabel = loader || version === 'SMC-PAD_005' ? 'Install JAMboPAD' : 'Update JAMboPAD'
   const canInstall = loader || selected && (installLabel === 'Install JAMboPAD' ||
-    !published || version === 'JAMboPAD_000' || Number(version.split('.')[2]) < Number(published.version.split('.')[2]))
+    !published || version === 'JAMboPAD_000' || isFirmwareUpdateAvailable(version, published.version))
   const disabled = busy || app.connectingBluetooth || !!app.busy
   return h('div', { class: 'stock-install' },
     !selected && !loader && !busy && !status ? h('p', { class: 'hint' }, 'Connect the controller over Bluetooth to manage its firmware.') : null,

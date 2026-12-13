@@ -10,6 +10,18 @@ const RCSP_SERVICE = '0000ae00-0000-1000-8000-00805f9b34fb'
 // the mandatory loader flags before the UI offers recovery.
 export class FactoryLoaderCandidate extends Error {}
 
+export function isFirmwareUpdateAvailable(installed: string, target: string): boolean {
+  const version = /^\d+\.\d+\.\d+$/
+  if (!version.test(installed) || !version.test(target)) return false
+
+  const current = installed.split('.').map(Number)
+  const next = target.split('.').map(Number)
+  for (let i = 0; i < current.length; i++) {
+    if (next[i] !== current[i]) return next[i] > current[i]
+  }
+  return false
+}
+
 export async function versionBeforeOta(device: BluetoothDevice, expected: string, usbReply: boolean, settings?: Device) {
   if (settings) {
     if (settings.link.bluetoothDevice !== device || !settings.connected) throw new DeviceDisconnected()
