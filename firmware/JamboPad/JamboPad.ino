@@ -60,7 +60,9 @@ public:
         smcpad_gpio_mode(DIN_PIN, SMCPAD_GPIO_OUTPUT);
         smcpad_gpio_write(DIN_PIN, 1);              // idle high
     }
-    void padRgb(int pad, uint32_t rgb) override { SMCPad.padColor(pad, rgb); }
+    // Diagnostic build: send an actual black frame for every pad, regardless of
+    // bank, key scale, press state or host feedback. Keep show() active below.
+    void padRgb(int pad, uint32_t) override { SMCPad.padColor(pad, 0); }
     void padShow() override { SMCPad.show(); }
     void buttonLed(int b, bool on) override { SMCPad.buttonLed(b, on); }
     int storeRead(int key, void *buf, int len) override { return smcpad_store_read(key, buf, len); }
