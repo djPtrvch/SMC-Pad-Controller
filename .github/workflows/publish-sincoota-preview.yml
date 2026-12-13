@@ -31,7 +31,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: factory005
-          run-id: 49092132318
+          run-id: 49099829165
           github-token: ${{ github.token }}
           path: factory005
       - name: Build only the web configurator with the tested firmware
@@ -75,9 +75,9 @@ jobs:
           sha256sum dist/factory005/app.bin
           cmp ../factory005/app.bin dist/factory005/app.bin
           cmp ../factory005/manifest.json dist/factory005/manifest.json
-          test "$(jq -r .version dist/factory005/manifest.json)" = 0.9.2
-          test "$(jq -r .sha256 dist/factory005/manifest.json)" = b6266a5d456554e68f8be10d5ac00cae3b2a883fdb6be234243f9060fab0eba1
-          echo 'b6266a5d456554e68f8be10d5ac00cae3b2a883fdb6be234243f9060fab0eba1  dist/factory005/app.bin' | sha256sum --check
+          test "$(jq -r .version dist/factory005/manifest.json)" = 0.9.3
+          test "$(jq -r .sha256 dist/factory005/manifest.json)" = 1986925a92e4c9e57aa32e14a03ded7d6fdf4ee8ce6514a1fbc42880545f5b00
+          echo '1986925a92e4c9e57aa32e14a03ded7d6fdf4ee8ce6514a1fbc42880545f5b00  dist/factory005/app.bin' | sha256sum --check
       - name: Verify the stable files and add the test route
         run: |
           set -euo pipefail
