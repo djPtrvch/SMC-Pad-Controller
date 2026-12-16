@@ -650,8 +650,7 @@ void Engine::sendSysex(uint8_t cmd, const uint8_t *payload, int len) {
     hal.midiOut(buf, len + 6);
 }
 
-// Share reply encoding across commands to keep the factory OTA image small.
-__attribute__((noinline)) void Engine::reply(uint8_t cmd, uint8_t status) {
+void Engine::reply(uint8_t cmd, uint8_t status) {
     sendSysex(cmd | REPLY, &status, 1);
 }
 

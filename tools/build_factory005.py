@@ -5,6 +5,7 @@ import json
 from tempfile import TemporaryDirectory
 from pathlib import Path
 import shutil
+import re
 import subprocess
 from uuid import UUID
 
@@ -270,12 +271,20 @@ static void enable_in_app_core(int en)""")
     ):
         path.write_text(replace(path.read_text(), flag, flag[:-1] + "0"))
 
+    # Trim vendor serial info/debug strings. Keep warnings, errors and JAMboPAD's SysEx diagnostics.
+    log_config = args.sdk / "apps/spp_and_le/config/log_config.c"
+    logs, reduced = re.subn(r"(const char log_tag_const_[id]_\w+ AT\(\.LOG_TAG_CONST\) = )(?:1|TRUE);",
+                            r"\g<1>0;", log_config.read_text())
+    if not reduced:
+        raise ValueError("No vendor info/debug log tags found")
+    log_config.write_text(logs)
+
     mk = board / "Makefile"
     sources = " ".join(str(BOARD / f"{name}.cpp") for name in ("jp_config", "jp_engine", "jp_board"))
     text = replace(mk.read_text(), "cpp_SRC_FILES :=", "cpp_SRC_FILES := " + sources)
     # Leave room for the stock resources in the smaller 005 OTA partition.
     text = replace(text, "--plugin-opt=-inline-threshold=5", "--plugin-opt=-inline-threshold=0")
-    text = replace(text, "--plugin-opt=-inline-max-allocated-size=32", "--plugin-opt=-inline-max-allocated-size=4")
+    text = replace(text, "--plugin-opt=-inline-max-allocated-size=32", "--plugin-opt=-inline-max-allocated-size=8")
     mk.write_text(replace(text, "CXXFLAGS :=", "CXXFLAGS := -DJAMBO_FACTORY_005 -std=c++11 -fno-rtti -fno-exceptions"))
     subprocess.run(["make", f"TOOL_DIR={args.compiler_bin.resolve()}", "pre_build"], cwd=board, check=True)
     subprocess.run(["make", "-j4", f"TOOL_DIR={args.compiler_bin.resolve()}",
