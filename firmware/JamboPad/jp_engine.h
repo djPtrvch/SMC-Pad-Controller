@@ -89,7 +89,7 @@ private:
     uint8_t tracks = 0, selectedTrack = 127, stepCount = 0, playhead = 127;
     uint16_t muted = 0, steps = 0, trackFlashes = 0;
     uint16_t soloTracks = 0;
-    bool soloMode = false, reportMuteMode = false;
+    bool soloMode = false;
     Port projectPort = PORTS;
     uint16_t seqDown = 0;
     int8_t lengthPad = -1;
@@ -160,6 +160,7 @@ private:
     void setLayer(int L);
     void modeButton(int button, bool down);
     void applyMode();
+    void sendMuteMode();
     void releaseKeys();
     const Layer &keyboardLayer() const;
     int gridSlot(int pad) const;

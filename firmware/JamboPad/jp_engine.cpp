@@ -171,11 +171,9 @@ void Engine::applyMode() {
         memset(menuPad, 0, sizeof menuPad);
         lengthPad = -1;
     }
-    if (reportMuteMode && (mode == ACT_MUTE) != (padMode == ACT_MUTE)) {
-        const uint8_t active = mode == ACT_MUTE;
-        sendSysex(EV_MUTE_MODE, &active, 1);
-    }
+    const bool muteChanged = (mode == ACT_MUTE) != (padMode == ACT_MUTE);
     padMode = mode;
+    if (soloMode && muteChanged) sendMuteMode();
     rootPick = mode == ACT_ROOT ? button : -1;
     scalePick = mode == ACT_SCALE ? button : -1;
     ledDirty = true;
@@ -184,6 +182,11 @@ void Engine::applyMode() {
         uint8_t ev = (uint8_t)layer;
         sendSysex(EV_LAYER, &ev, 1);
     }
+}
+
+__attribute__((noinline)) void Engine::sendMuteMode() {
+    const uint8_t active = soloMode && padMode == ACT_MUTE;
+    sendSysex(EV_MUTE_MODE, &active, 1);
 }
 
 void Engine::modeButton(int button, bool down) {
@@ -668,7 +671,7 @@ void Engine::midiReset(Port port) {
     projectPort = PORTS;
     projectContext = 127;
     tracks = stepCount = muted = steps = trackFlashes = soloTracks = 0;
-    soloMode = reportMuteMode = false;
+    soloMode = false;
     selectedTrack = playhead = 127;
     ledDirty = true;
 }
@@ -922,17 +925,16 @@ void Engine::handleSysex(const uint8_t *m, int len, Port port) {
 #endif
             ledDirty = true;
             break;
-        case CMD_SOLO:
+        case CMD_SOLO: {
             if (port != projectPort || port == PORT_BLE_CFG || n != 4 || pl[0] > 1 || pl[3] > 3) break;
-            soloMode = pl[0] != 0;
+            const bool enabled = pl[0] != 0;
+            const bool changed = soloMode != enabled;
+            soloMode = enabled;
             soloTracks = projectMask(pl + 1);
-            if (!reportMuteMode) {
-                reportMuteMode = true;
-                const uint8_t active = padMode == ACT_MUTE;
-                sendSysex(EV_MUTE_MODE, &active, 1);
-            }
+            if (changed) sendMuteMode();
             ledDirty = true;
             break;
+        }
         case CMD_SET_SCALE:
             // from the app, no reply (it may be sent to every port): root, mask bits 0-6, bits 7-11, octave (127 = keep)
             if (n < 3) break;
