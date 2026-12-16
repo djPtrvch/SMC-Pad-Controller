@@ -275,7 +275,7 @@ static void enable_in_app_core(int en)""")
     text = replace(mk.read_text(), "cpp_SRC_FILES :=", "cpp_SRC_FILES := " + sources)
     # Leave room for the stock resources in the smaller 005 OTA partition.
     text = replace(text, "--plugin-opt=-inline-threshold=5", "--plugin-opt=-inline-threshold=0")
-    text = replace(text, "--plugin-opt=-inline-max-allocated-size=32", "--plugin-opt=-inline-max-allocated-size=8")
+    text = replace(text, "--plugin-opt=-inline-max-allocated-size=32", "--plugin-opt=-inline-max-allocated-size=4")
     mk.write_text(replace(text, "CXXFLAGS :=", "CXXFLAGS := -DJAMBO_FACTORY_005 -std=c++11 -fno-rtti -fno-exceptions"))
     subprocess.run(["make", f"TOOL_DIR={args.compiler_bin.resolve()}", "pre_build"], cwd=board, check=True)
     subprocess.run(["make", "-j4", f"TOOL_DIR={args.compiler_bin.resolve()}",
