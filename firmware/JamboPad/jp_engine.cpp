@@ -171,6 +171,10 @@ void Engine::applyMode() {
         memset(menuPad, 0, sizeof menuPad);
         lengthPad = -1;
     }
+    if (reportMuteMode && (mode == ACT_MUTE) != (padMode == ACT_MUTE)) {
+        const uint8_t active = mode == ACT_MUTE;
+        sendSysex(EV_MUTE_MODE, &active, 1);
+    }
     padMode = mode;
     rootPick = mode == ACT_ROOT ? button : -1;
     scalePick = mode == ACT_SCALE ? button : -1;
@@ -663,7 +667,8 @@ void Engine::midiReset(Port port) {
     if (projectPort != port) return;
     projectPort = PORTS;
     projectContext = 127;
-    tracks = stepCount = muted = steps = trackFlashes = 0;
+    tracks = stepCount = muted = steps = trackFlashes = soloTracks = 0;
+    soloMode = reportMuteMode = false;
     selectedTrack = playhead = 127;
     ledDirty = true;
 }
@@ -917,6 +922,17 @@ void Engine::handleSysex(const uint8_t *m, int len, Port port) {
 #endif
             ledDirty = true;
             break;
+        case CMD_SOLO:
+            if (port != projectPort || port == PORT_BLE_CFG || n != 4 || pl[0] > 1 || pl[3] > 3) break;
+            soloMode = pl[0] != 0;
+            soloTracks = projectMask(pl + 1);
+            if (!reportMuteMode) {
+                reportMuteMode = true;
+                const uint8_t active = padMode == ACT_MUTE;
+                sendSysex(EV_MUTE_MODE, &active, 1);
+            }
+            ledDirty = true;
+            break;
         case CMD_SET_SCALE:
             // from the app, no reply (it may be sent to every port): root, mask bits 0-6, bits 7-11, octave (127 = keep)
             if (n < 3) break;
@@ -997,7 +1013,10 @@ uint32_t Engine::specialColor(int slot) const {
     }
     if (slot >= tracks) return 0;
     const unsigned bit = 1u << slot;
-    if (padMode == ACT_MUTE) return (muted & bit) ? 0xFF0000 : 0x180000;
+    if (padMode == ACT_MUTE) {
+        if (soloMode) return (soloTracks & bit) ? 0x604000 : 0x100900;
+        return (muted & bit) ? 0xFF0000 : 0x180000;
+    }
     // One yellow plus 15 white flashes still fits the board's all-white budget.
     const bool flash = trackFlashes & bit;
     if (slot == selectedTrack) return flash ? 0xFFFF30 : 0xFFC000;

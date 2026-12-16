@@ -24,6 +24,7 @@ Implementations: firmware/JamboPad/jp_engine.cpp, web/src/protocol.ts.
 | 0E | SET_LAYER | bank 0–9 | status — the pads show this layer (not OFF layers) |
 | 0F | SET_BLUETOOTH | 0/1 | status (sent before switching: off drops a Bluetooth connection) — saved |
 | 11 | DIN_OUT | MIDI bytes, packed (see Packing) | none — firmware 0.7.0 and later; see MIDI OUT |
+| 14 | SOLO | enabled 0/1, solo bits 0–6, 7–13, 14–15 | none — Factory 0.9.6+. Same transport as PROJECT. While enabled, MUTE pads display the solo mask in dim yellow. The pad continues to send its MUTE messages and JAMbo applies SOLO. The first valid command also enables MUTE_MODE reports. |
 
 ## Events (device → host)
 
@@ -37,6 +38,7 @@ Implementations: firmware/JamboPad/jp_engine.cpp, web/src/protocol.ts.
 | 66 | BLUETOOTH | 0/1 — switched on the device (ACTION BLUETOOTH) or by SET_BLUETOOTH |
 | 67 | SCALE | scale index 0–10, mask bits 0–6, mask bits 7–11 — picked on the device (a button with ACTION → SCALE held, then a pad) |
 | 65 | ROOT | key note 0–11 — picked on the device (a button with ACTION → KEY NOTE held, then a pad) |
+| 6B | MUTE_MODE | 0 inactive, 1 MUTE pads active. Sent after the first SOLO command and whenever the pad enters or leaves MUTE. |
 
 ## Packing
 

@@ -877,6 +877,16 @@ static void testProjectPadModes(Side side) {
     CHECK(hal.rgb[third] != 0 && hal.rgb[last] == 0);
     project({3, 1, 4, 0, 0, 1, 4, 2, 0, 0}, Engine::PORT_USB);
     CHECK(hal.rgb[first] == paletteRgb(1, 4) && hal.rgb[second] == 0xffc000);
+    feed(e, sysex(CMD_SOLO, {1, 2, 0, 0}), Engine::PORT_USB);
+    CHECK(hal.last() == sysex(EV_MUTE_MODE, {0}));
+    button(4, true);
+    CHECK(hal.last() == sysex(EV_MUTE_MODE, {1}));
+    CHECK(hal.rgb[first] == 0x100900 && hal.rgb[second] == 0x604000);
+    feed(e, sysex(CMD_SOLO, {0, 2, 0, 0}), Engine::PORT_USB);
+    e.tick(++now);
+    CHECK(hal.rgb[first] == 0x180000 && hal.rgb[third] == 0xFF0000);
+    button(4, false);
+    CHECK(hal.last() == sysex(EV_MUTE_MODE, {0}));
     hal.out.clear();
     hit(e, second, 900, now, 400);
     CHECK(hal.out.size() == 2 && hal.out.front() == std::vector<uint8_t>({seq, 113, 127}));
