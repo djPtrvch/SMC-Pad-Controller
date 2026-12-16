@@ -21,13 +21,31 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Download the last deployed stable and preview files
-        uses: actions/download-artifact@v4
-        with:
-          name: github-pages
-          run-id: 49011278565
-          github-token: ${{ github.token }}
-          path: stable
+      - name: Snapshot the live stable files and preview support files
+        env:
+          BASE_URL: https://djptrvch.github.io/SMC-Pad-Controller
+        run: |
+          set -euo pipefail
+          # Complete stable inventory from the artifact published by run 49011278565.
+          # GitHub Pages retains that artifact briefly, so use the corresponding live files.
+          while read -r route; do
+            mkdir -p "previous/$(dirname "$route")"
+            curl -fsSL "$BASE_URL/$route" -o "previous/$route"
+          done <<'ROUTES'
+          index.html
+          assets/index-DqukF__o.js
+          assets/index-CxumnpMT.css
+          firmware/jambopad.bin
+          install/stage.bin
+          install/install.json
+          install/installer.bin
+          sincoota-005/firmware/jambopad.bin
+          sincoota-005/install/stage.bin
+          sincoota-005/install/install.json
+          sincoota-005/install/installer.bin
+          ROUTES
+          grep -F 'assets/index-DqukF__o.js' previous/index.html
+          grep -F 'assets/index-CxumnpMT.css' previous/index.html
       - name: Download the tested factory 005 firmware
         uses: actions/download-artifact@v4
         with:
@@ -38,8 +56,7 @@ jobs:
       - name: Build only the web configurator with the tested firmware
         run: |
           set -euo pipefail
-          mkdir -p previous web/public
-          tar --extract --file=stable/artifact.tar --directory=previous
+          mkdir -p web/public
           cp -a previous/sincoota-005/{firmware,install} factory005 web/public/
           cd web
           npm ci
