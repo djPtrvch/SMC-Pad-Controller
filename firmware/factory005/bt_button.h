@@ -6,6 +6,7 @@
 namespace factory005 {
 constexpr int BluetoothButton = 0;
 constexpr int BluetoothMatrixStep = 3;
+void setShortcut(uint8_t command);
 
 class BluetoothPanel {
     static constexpr uint32_t tickMs = 20;
@@ -28,14 +29,16 @@ public:
 
     enum Action { None, Toggle, SwitchPeer };
 
+    void consume() { switched = true; }
+
     Action sample(bool down) {
         if (down) {
             released = 0;
-            if (held < 150 && ++held == 150) {
+            if (held < 150 && ++held == 150 && !switched) {
                 switched = true;
                 return SwitchPeer;
             }
-        } else if (held && ++released == 3) {
+        } else if ((held || switched) && ++released == 3) {
             const bool toggle = held >= 44 && !switched;
             held = released = 0;
             switched = false;

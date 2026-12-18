@@ -925,6 +925,11 @@ void Engine::handleSysex(const uint8_t *m, int len, Port port) {
 #endif
             ledDirty = true;
             break;
+#ifdef JAMBO_FACTORY_005
+        case CMD_BT_SHORTCUT:
+            if (n == 1 && port != PORT_BLE_CFG) factory005::setShortcut(pl[0]);
+            break;
+#endif
         case CMD_SOLO: {
             if (port != projectPort || port == PORT_BLE_CFG || n != 4 || pl[0] > 1 || pl[3] > 3) break;
             const bool enabled = pl[0] != 0;

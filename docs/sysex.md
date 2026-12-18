@@ -25,6 +25,7 @@ Implementations: firmware/JamboPad/jp_engine.cpp, web/src/protocol.ts.
 | 0F | SET_BLUETOOTH | 0/1 | status (sent before switching: off drops a Bluetooth connection) — saved |
 | 11 | DIN_OUT | MIDI bytes, packed (see Packing) | none — firmware 0.7.0 and later; see MIDI OUT |
 | 14 | SOLO | enabled 0/1, solo bits 0–6, 7–13, 14–15 | none — Factory 0.9.6+. Same transport as PROJECT. While enabled, MUTE pads display the solo mask in dim yellow. The pad continues to send its MUTE messages and JAMbo applies SOLO. |
+| 15 | BT_SHORTCUT | 0 disable, 1 enable local right-side shortcut, 2 enable with left BT held, 3 consume the current left BT hold | none — Factory 0.9.7, MIDI transports only |
 
 ## Events (device → host)
 
@@ -39,6 +40,7 @@ Implementations: firmware/JamboPad/jp_engine.cpp, web/src/protocol.ts.
 | 67 | SCALE | scale index 0–10, mask bits 0–6, mask bits 7–11 — picked on the device (a button with ACTION → SCALE held, then a pad) |
 | 65 | ROOT | key note 0–11 — picked on the device (a button with ACTION → KEY NOTE held, then a pad) |
 | 6B | MUTE_MODE | 0 inactive, 1 MUTE pads active. Sent when SOLO changes and when the pad enters or leaves MUTE during SOLO. |
+| 6C | BT_SHORTCUT | Factory 0.9.7. 0/1 left BT up/down, 2 right PAD BANK shortcut, 32–63 or 65–96 right encoder 16 delta (value − 64). |
 
 ## Packing
 

@@ -86,6 +86,28 @@ public:
 Board *board;
 jp::Engine *engine;
 factory005::BluetoothPanel bluetoothPanel;
+uint16_t lastButtons;
+uint8_t shortcutMode;
+
+void shortcutEvent(uint8_t value) {
+    const uint8_t bytes[] = {0xf0, 0x7d, 0x4a, 0x50, jp::EV_BT_SHORTCUT, value, 0xf7};
+    jp_send_midi(bytes, sizeof bytes);
+}
+
+bool rightShortcut(uint16_t buttons) {
+    return reportedSide == jp::SIDE_RIGHT &&
+        (shortcutMode == 2 || (shortcutMode == 1 && (buttons & 1)));
+}
+
+void useRightShortcut(uint8_t value) {
+    if (lastButtons & 1) bluetoothPanel.consume();
+    shortcutEvent(value);
+}
+}
+
+void factory005::setShortcut(uint8_t command) {
+    if (command <= 2) shortcutMode = command;
+    else if (command == 3 && reportedSide == jp::SIDE_LEFT && (lastButtons & 1)) bluetoothPanel.consume();
 }
 
 extern "C" void jp_init_identity() {
@@ -106,6 +128,7 @@ extern "C" void jp_start(uint32_t now) {
     board = new(hw) Board();
     engine = new(state) jp::Engine(*board);
     bluetoothPanel = factory005::BluetoothPanel(now);
+    lastButtons = shortcutMode = 0;
     engine->begin(now);
 }
 extern "C" void jp_tick(uint32_t now) {
@@ -113,12 +136,27 @@ extern "C" void jp_tick(uint32_t now) {
     if (board->dirty) board->flushPads();
 }
 extern "C" void jp_pad(int p, uint16_t raw, uint32_t now) { engine->padSample(p, raw, now); }
-extern "C" void jp_knob(int k, int delta) { engine->knobEvent(k, delta); }
+extern "C" void jp_knob(int k, int delta) {
+    // Bottom-right of the right board is position 16 in JAMbo's 4×4 grid.
+    if (k == 1 && rightShortcut(lastButtons)) {
+        const int steps = delta < -32 ? -32 : delta > 32 ? 32 : delta;
+        useRightShortcut(64 + steps);
+    } else {
+        engine->knobEvent(k, delta);
+    }
+}
 extern "C" void jp_buttons(uint16_t mask, uint32_t now) {
-    static uint16_t last;
+    const uint16_t changed = mask ^ lastButtons;
+    lastButtons = mask;
+    if ((changed & 1) && reportedSide == jp::SIDE_LEFT) shortcutEvent(mask & 1);
+    // Consume only the right PAD BANK down edge. Its unmatched up is ignored by Engine.
+    uint16_t normal = changed;
+    if ((changed & mask & 2) && rightShortcut(mask)) {
+        normal &= ~2;
+        useRightShortcut(2);
+    }
     for (int b = 0; b < jp::BUTTONS; ++b)
-        if ((mask ^ last) & (1u << b)) engine->buttonEvent(b, mask & (1u << b), now);
-    last = mask;
+        if (normal & (1u << b)) engine->buttonEvent(b, mask & (1u << b), now);
     if (bluetoothPanel.sampleDue(now)) {
         uint8_t frame[16];
         smcpad_hw_km_frame(frame);
@@ -129,6 +167,7 @@ extern "C" void jp_buttons(uint16_t mask, uint32_t now) {
             engine->setBluetooth(!ble_smcpad_enabled());
         } else if (action == factory005::BluetoothPanel::SwitchPeer) {
             engine->setBluetooth(true);
+            if (reportedSide == jp::SIDE_LEFT) shortcutEvent(0);
             ble_smcpad_switch_peer();
             bluetoothPanel.discover(now);
         }
@@ -137,6 +176,7 @@ extern "C" void jp_buttons(uint16_t mask, uint32_t now) {
         ble_smcpad_connected() && !ble_smcpad_handoff_pending(), now));
 }
 extern "C" void jp_ble_reset(void) {
+    shortcutMode = 0;
     engine->midiReset(jp::Engine::PORT_BLE_MIDI);
     engine->midiReset(jp::Engine::PORT_BLE_CFG);
 }

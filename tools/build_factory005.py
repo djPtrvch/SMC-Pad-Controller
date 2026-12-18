@@ -10,7 +10,7 @@ from uuid import UUID
 
 ROOT = Path(__file__).resolve().parents[1]
 BOARD = Path("apps/spp_and_le/board/br25")
-VERSION = "0.9.6"
+VERSION = "0.9.7"
 
 
 def replace(text, old, new):
@@ -251,6 +251,12 @@ static void enable_in_app_core(int en)""")
     app = args.sdk / "apps/spp_and_le/examples/trans_data/app_spp_and_le.c"
     text = replace(app.read_text(), "static void spple_app_start()\n{",
                    "static void spple_app_start()\n{\n    extern void jp_init_identity(void);\n    jp_init_identity();")
+    # The matrix goes straight to the JAMbo engine. Do not retain the SDK
+    # demo's disconnect/soft-off actions for key drivers disabled on this board.
+    text = replace(text, "        spple_key_event_handler(event);",
+                   "#if TCFG_ADKEY_ENABLE || TCFG_IOKEY_ENABLE || TCFG_IRKEY_ENABLE\n"
+                   "        spple_key_event_handler(event);\n"
+                   "#endif")
     app.write_text(text)
     header = board / "ble_smcpad.h"
     header.write_text(replace(header.read_text(), '"SMC-PAD"', '"JAMboPAD"'))
@@ -274,7 +280,7 @@ static void enable_in_app_core(int en)""")
     sources = " ".join(str(BOARD / f"{name}.cpp") for name in ("jp_config", "jp_engine", "jp_board"))
     text = replace(mk.read_text(), "cpp_SRC_FILES :=", "cpp_SRC_FILES := " + sources)
     # Leave room for the stock resources in the smaller 005 OTA partition.
-    text = replace(text, "--plugin-opt=-inline-threshold=5", "--plugin-opt=-inline-threshold=0")
+    text = replace(text, "--plugin-opt=-pi32v2-merge-max-offset=4096", "--plugin-opt=-pi32v2-merge-max-offset=512")
     text = replace(text, "--plugin-opt=-inline-max-allocated-size=32", "--plugin-opt=-inline-max-allocated-size=10")
     # Merge short identical instruction tails in the release build.
     text = replace(text, "--gc-sections", "--gc-sections --plugin-opt=-tail-merge-size=1 --plugin-opt=-tail-merge-threshold=100")
