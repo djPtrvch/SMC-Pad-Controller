@@ -127,7 +127,7 @@ function drawUnit(svg: SVGSVGElement, u: Unit, ox: number, onTap: (u: Unit, ctl:
         const [row, col] = padPosition(u.side, pad);
         const { note, kind } = keysNote(action === ACT_KEYS ? { ...layer, layout: 0 } : layer, ks.root, ks.mask, ks.octave, row, col);
         if (note >= 0) {
-          color = flash ? 5 : 1;
+          color = flash || kind === 2 ? 5 : 1;
           level = flash || kind ? 127 : DIM_LED;
         }
         t1 = note >= 0 ? noteName(note) : '';
