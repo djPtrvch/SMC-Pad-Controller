@@ -29,7 +29,9 @@ public:
 
     enum Action { None, Toggle, SwitchPeer };
 
-    void consume() { switched = true; }
+    void consume(bool down = true) {
+        if (down || held) switched = true;
+    }
 
     Action sample(bool down) {
         if (down) {

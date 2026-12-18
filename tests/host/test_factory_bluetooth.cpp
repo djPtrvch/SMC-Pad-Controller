@@ -241,11 +241,22 @@ static void checkBluetoothShortcuts() {
     checkShortcut(0);
     assert(peerSwitches == 0 && radio);
 
+    // The app may receive the left release before the right gesture. An ACK
+    // during the radio gesture's release debounce must still cancel the toggle.
     physicalBluetooth = true;
-    for (unsigned now = 3300; now < 6300; now += 20) jp_buttons(bluetooth, now);
+    for (unsigned now = 3300; now < 4300; now += 20) jp_buttons(bluetooth, now);
+    physicalBluetooth = false;
+    jp_buttons(0, 4300);
+    setMode(3);
+    jp_buttons(0, 4320);
+    jp_buttons(0, 4340);
+    assert(radio);
+
+    physicalBluetooth = true;
+    for (unsigned now = 4400; now < 7400; now += 20) jp_buttons(bluetooth, now);
     assert(peerSwitches == 1 && radio);
     physicalBluetooth = false;
-    for (unsigned now = 6300; now <= 6360; now += 20) jp_buttons(0, now);
+    for (unsigned now = 7400; now <= 7460; now += 20) jp_buttons(0, now);
 }
 
 int main() {

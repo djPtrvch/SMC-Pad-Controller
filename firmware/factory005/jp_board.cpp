@@ -107,7 +107,7 @@ void useRightShortcut(uint8_t value) {
 
 void factory005::setShortcut(uint8_t command) {
     if (command <= 2) shortcutMode = command;
-    else if (command == 3 && reportedSide == jp::SIDE_LEFT && (lastButtons & 1)) bluetoothPanel.consume();
+    else if (command == 3 && reportedSide == jp::SIDE_LEFT) bluetoothPanel.consume(lastButtons & 1);
 }
 
 extern "C" void jp_init_identity() {
