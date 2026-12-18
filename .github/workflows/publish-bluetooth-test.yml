@@ -1,0 +1,84 @@
+name: Publish JAMboPAD Bluetooth test page
+
+on:
+  push:
+    branches: [sincoota-005]
+    paths: [.github/workflows/publish-bluetooth-test.yml]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: publish-jambopad-bluetooth-test
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the Factory 005 build for 0108477
+        uses: actions/download-artifact@v4
+        with:
+          name: factory005
+          run-id: 50248147842
+          github-token: ${{ github.token }}
+          path: candidate
+
+      - name: Preserve the current site and stage the test installer
+        env:
+          BASE_URL: https://djptrvch.github.io/SMC-Pad-Controller
+        run: |
+          set -euo pipefail
+
+          fetch() {
+            local path="$1"
+            mkdir -p "published/$(dirname "$path")"
+            curl --fail --silent --show-error --retry 3 "$BASE_URL/$path" -o "published/$path"
+          }
+
+          # The deployed Vite pages refer to their bundles by relative path.
+          snapshot_page() {
+            local prefix="$1"
+            fetch "${prefix}index.html"
+            mapfile -t assets < <(grep -oE 'assets/[[:alnum:]_-]+\.(js|css)' "published/${prefix}index.html" | sort -u)
+            test "${#assets[@]}" -eq 2
+            for asset in "${assets[@]}" firmware/jambopad.bin install/install.json install/installer.bin install/stage.bin; do
+              fetch "$prefix$asset"
+            done
+          }
+
+          snapshot_page ""
+          snapshot_page "sincoota-005/"
+          for file in app.bin manifest.json jieli-sdk-license.txt uber-license.txt; do
+            fetch "sincoota-005/factory005/$file"
+          done
+          fetch "sincoota-005/licenses/jieli-ota.txt"
+
+          jq -e '.version == "0.9.6"' published/sincoota-005/factory005/manifest.json
+          sha=$(sha256sum candidate/app.bin | cut -d' ' -f1)
+          md5=$(md5sum candidate/app.bin | cut -d' ' -f1)
+          jq -e --arg sha "$sha" --arg md5 "$md5" \
+            '.version == "0.9.7" and .sha256 == $sha and .md5 == $md5' candidate/manifest.json
+          test "$sha" = e69a8f097fa9501d8da0c1298def9a3dee5464f7463c8d1156665e35978e9343
+          test "$(wc -c < candidate/app.bin)" -le "$((0x243c0))"
+
+          cp -a published/sincoota-005 published/sincoota-005-bt
+          cp candidate/{app.bin,manifest.json} published/sincoota-005-bt/factory005/
+          test -z "$(find published -iname '*.fwsc' -print)"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: published
+
+  deploy:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}sincoota-005-bt/
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deploy
