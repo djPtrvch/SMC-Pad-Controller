@@ -41,6 +41,7 @@ Implementations: firmware/JamboPad/jp_engine.cpp, web/src/protocol.ts.
 | 65 | ROOT | key note 0–11 — picked on the device (a button with ACTION → KEY NOTE held, then a pad) |
 | 6B | MUTE_MODE | 0 inactive, 1 MUTE pads active. Sent when SOLO changes and when the pad enters or leaves MUTE during SOLO. |
 | 6C | BT_SHORTCUT | Factory 0.9.7. 0/1 left BT up/down, 2 right PAD BANK shortcut, 32–63 or 65–96 right encoder 16 delta (value − 64). |
+| 6D | KEY_NOTE | Factory 0.9.8. MIDI channel 0–15 and note 0–127. Sent immediately before the matching KEYS Note On or Note Off on USB/BLE-MIDI. A JAMbo host routes that note edge to the keyboard input ahead of programmable MIDI mappings. |
 
 ## Packing
 
@@ -81,9 +82,9 @@ Palette: 0 off, 1 white, 2 red, 3 orange-red, 4 orange, 5 yellow, 6 lime, 7 gree
 ## KEYS
 
 Scales (JAMbo's Scales.swift): 0 Major, 1 Minor, 2 Dorian, 3 Phrygian, 4 Lydian, 5 Mixolydian, 6 Locrian, 7 Harmonic minor, 8 Pentatonic major, 9 Pentatonic minor, 10 Chromatic; as a 12-bit mask (bit k = k semitones above the root).
-Lowest note = 12 · (octave + 1) + root (JAMbo's keyboard; 48 = C3). Rows counted from the bottom of the unit as it sits (vr = 0..3), columns from the left:
-- CHROMATIC: note = lowest + vr · row step + column; in the scale if its interval from the root is in the mask; the root is lit in the root colour, other scale notes in the scale colour, the rest in the out-of-scale colour (default off; they still play).
-- IN KEY: degree k = vr · row step + column; note = lowest + 12 · ⌊k / n⌋ + steps[k mod n] (n notes in the scale).
+Rows are counted from the bottom of the unit as it sits (vr = 0..3), columns from the left. C3 is MIDI note 48.
+- CHROMATIC: note = 12 · (octave + 1) + vr · row step + column; in the scale if its interval from the root is in the mask; the root is lit in the root colour, other scale notes in the scale colour, the rest in the out-of-scale colour (default off; they still play).
+- IN KEY: degree k = vr · row step + column; note = 12 · (octave + 1) + root + 12 · ⌊k / n⌋ + steps[k mod n] (n notes in the scale).
 
 ## Velocity
 

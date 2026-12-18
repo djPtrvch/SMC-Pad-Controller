@@ -292,16 +292,16 @@ export function scaleSteps(mask: number): number[] {
 // note of the pad at (row, col) as the unit sits; kind 0 outside the scale, 1 in it, 2 root
 export function keysNote(l: Layer, root: number, mask: number, octave: number, row: number, col: number): { note: number; kind: number } {
   const vr = 3 - row;
-  let base = 12 * (octave + 1) + root;
+  let base = 12 * (octave + 1);
   let note: number, kind: number;
   if (l.layout === 1) {
     const steps = scaleSteps(mask | 1), n = steps.length, k = vr * l.rowStep + col;
-    note = base + 12 * Math.floor(k / n) + steps[k % n];
+    note = base + root + 12 * Math.floor(k / n) + steps[k % n];
     kind = k % n === 0 ? 2 : 1;
   } else {
     while (base + 3 * l.rowStep + 3 > 127) base -= 12;
     note = base + vr * l.rowStep + col;
-    const rel = (((note - root) % 12) + 12) % 12;
+    const rel = (note + 12 - root) % 12;
     kind = rel === 0 ? 2 : mask & (1 << rel) ? 1 : 0;
   }
   return { note: note < 0 || note > 127 ? -1 : note, kind };

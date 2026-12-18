@@ -86,7 +86,12 @@ public:
 Board *board;
 jp::Engine *engine;
 factory005::BluetoothPanel bluetoothPanel;
+constexpr uint16_t bluetoothBit = 1u << factory005::BluetoothButton;
+constexpr uint16_t padBankBit = 1u << 1;
+constexpr uint16_t shiftBit = 1u << 8;
 uint16_t lastButtons;
+uint32_t bankPressedAt;
+bool bankPending;
 uint8_t shortcutMode;
 
 void shortcutEvent(uint8_t value) {
@@ -129,6 +134,7 @@ extern "C" void jp_start(uint32_t now) {
     engine = new(state) jp::Engine(*board);
     bluetoothPanel = factory005::BluetoothPanel(now);
     lastButtons = shortcutMode = 0;
+    bankPending = false;
     engine->begin(now);
 }
 extern "C" void jp_tick(uint32_t now) {
@@ -149,14 +155,40 @@ extern "C" void jp_buttons(uint16_t mask, uint32_t now) {
     const uint16_t changed = mask ^ lastButtons;
     lastButtons = mask;
     if ((changed & 1) && reportedSide == jp::SIDE_LEFT) shortcutEvent(mask & 1);
-    // Consume only the right PAD BANK down edge. Its unmatched up is ignored by Engine.
     uint16_t normal = changed;
-    if ((changed & mask & 2) && rightShortcut(mask)) {
-        normal &= ~2;
-        useRightShortcut(2);
+    const uint16_t modifiers = bluetoothBit | shiftBit;
+    const bool editMode = (mask & modifiers) == modifiers;
+    if (editMode) {
+        bluetoothPanel.consume();
+        normal &= ~shiftBit;
     }
-    for (int b = 0; b < jp::BUTTONS; ++b)
-        if (normal & (1u << b)) engine->buttonEvent(b, mask & (1u << b), now);
+    // Hold the normal Pad Bank action briefly to let either BT edge arrive first.
+    if (reportedSide == jp::SIDE_RIGHT && shortcutMode) {
+        if (!editMode && (changed & mask & padBankBit)) {
+            bankPending = true;
+            bankPressedAt = now;
+            normal &= ~padBankBit;
+        }
+        if (bankPending) {
+            if ((mask & padBankBit) && rightShortcut(mask)) {
+                bankPending = false;
+                useRightShortcut(2);
+            } else if (!(mask & padBankBit) || now - bankPressedAt >= 120) {
+                bankPending = false;
+                engine->buttonEvent(1, true, now);
+            }
+        }
+    } else {
+        bankPending = false;
+    }
+    for (int b = 0; b < jp::BUTTONS; ++b) {
+        const uint16_t bit = 1u << b;
+        if (!(normal & bit)) continue;
+        if (editMode && (mask & bit) && !(bit & modifiers))
+            engine->toggleButtonMode(b);
+        else
+            engine->buttonEvent(b, mask & bit, now);
+    }
     if (bluetoothPanel.sampleDue(now)) {
         uint8_t frame[16];
         smcpad_hw_km_frame(frame);

@@ -419,7 +419,11 @@ void Engine::padOn(int pad, uint8_t vel, uint32_t now) {
         pressCtl[pad] = PRESS_KEYS;
         sentCh[pad] = l.channel;
         sentNote[pad] = (uint8_t)note;
+#ifdef JAMBO_FACTORY_005
+        sendKey(pad, vel);
+#else
         send(0x90 | l.channel, (uint8_t)note, vel, 3);
+#endif
         return;
     }
     int ctl = curLayer * PADS + pad;
@@ -456,13 +460,46 @@ void Engine::padOff(int pad) {
     atLast[pad] = 0;
     pressCtl[pad] = PRESS_NONE;
     if (s.atMode == AT_CHANNEL) sendChannelAt(sentCh[pad]);
-    if (was == PRESS_KEYS) send(0x80 | sentCh[pad], sentNote[pad], 0, 3);
-    else controlRelease(was);
+    if (was == PRESS_KEYS) {
+#ifdef JAMBO_FACTORY_005
+        sendKey(pad, 0);
+#else
+        send(0x80 | sentCh[pad], sentNote[pad], 0, 3);
+#endif
+    } else controlRelease(was);
 }
 
 // ------------------------------------------------------------------ buttons and knobs
 
 #ifdef JAMBO_FACTORY_005
+__attribute__((noinline)) void Engine::sendKey(int pad, uint8_t velocity) {
+    const uint8_t key[] = {sentCh[pad], sentNote[pad]};
+    sendSysex(EV_KEY_NOTE, key, sizeof key);
+    send((velocity ? 0x90 : 0x80) | key[0], key[1], velocity, 3);
+}
+
+void Engine::toggleButtonMode(int button) {
+    const int ctl = CTL_BUTTON0 + button;
+    Control &x = prof[dev.active].ctl[ctl];
+    if (x.type == MSG_OFF || x.type == MSG_PC || x.mode == MODE_SWITCH) return;
+    if (x.type == MSG_ACTION) {
+        if (!isPadModeAction(x.number)) return;
+        for (int i = 0; i < modeDepth; ++i) {
+            if (modeButtons[i] == button) {
+                modeButton(button, x.mode == MODE_TOGGLE);
+                break;
+            }
+        }
+    } else if (toggled[ctl]) {
+        sendMessage(ctl, false, 0);
+        toggled[ctl] = false;
+    }
+    x.mode ^= 1;
+    profileDirty[dev.active] = true;
+    saveProfile(dev.active);
+    ledDirty = true;
+}
+
 void Engine::buttonEvent(int button, bool down, uint32_t nowMs) {
     scanButton(button, down, nowMs);
     if (tracePort == PORTS) return;
@@ -1058,7 +1095,7 @@ uint32_t Engine::padColor(int pad) {
         padPosition((Side)dev.side, pad, row, col);
         int note = keysNote(l, keyRoot, keyMask, keyOctave, row, col, kind, padMode == ACT_KEYS);
         if (note < 0) return 0;
-        return pressed ? paletteRgb(5, 127) : paletteRgb(1, kind ? 127 : DIM_LED);
+        return paletteRgb(pressed || kind == 2 ? 5 : 1, pressed || kind ? 127 : DIM_LED);
     }
     int ctl = curLayer * PADS + pad;
     const Control &x = p.ctl[ctl];

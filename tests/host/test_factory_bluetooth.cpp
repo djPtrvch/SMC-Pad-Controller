@@ -32,10 +32,10 @@ uint16_t panelLights;
 uint32_t padLights[jp::PADS];
 uint8_t panelDevice[jp::DEVICE_BYTES], panelProfile[jp::PROFILE_BYTES];
 uint8_t radio, brightness;
-bool physicalBluetooth;
+bool physicalBluetooth, allowProfileWrite;
 unsigned peerSwitches;
 unsigned forcedFrames;
-std::vector<uint8_t> panelMidi;
+std::vector<uint8_t> panelMidi, previousMidi;
 }
 
 extern "C" {
@@ -47,7 +47,10 @@ void jp_pad(int, uint16_t, uint32_t);
 void jp_input(int, const uint8_t *, unsigned);
 void jp_buttons(uint16_t, uint32_t);
 void jp_knob(int, int);
-void jp_send_midi(const uint8_t *bytes, int count) { panelMidi.assign(bytes, bytes + count); }
+void jp_send_midi(const uint8_t *bytes, int count) {
+    previousMidi = panelMidi;
+    panelMidi.assign(bytes, bytes + count);
+}
 unsigned smcpad_hw_trs_write(const uint8_t *, unsigned count) { return count; }
 extern const uint8_t smcpad_rgb_chain_pos[16] = {11, 4, 2, 7, 10, 14, 6, 9, 0, 5, 15, 1, 13, 12, 8, 3};
 void smcpad_hw_rgb_set(uint8_t index, unsigned rgb) { padLights[index] = rgb; }
@@ -65,7 +68,11 @@ int syscfg_read(uint16_t key, void *data, uint16_t count) {
     else return -1;
     return count;
 }
-int syscfg_write(uint16_t, void *, uint16_t) { assert(false); return -1; }
+int syscfg_write(uint16_t key, void *data, uint16_t count) {
+    assert(allowProfileWrite && key == jp::STORE_DEVICE + 1 && count == sizeof(panelProfile));
+    std::memcpy(panelProfile, data, count);
+    return count;
+}
 int ble_smcpad_set_enabled(uint8_t enabled) { radio = enabled; return 0; }
 void ble_smcpad_switch_peer() { ++peerSwitches; }
 uint8_t ble_smcpad_handoff_pending() { return 0; }
@@ -222,9 +229,46 @@ static void checkBluetoothShortcuts() {
     jp_knob(1, 2);
     checkShortcut(66);
     setMode(1);
+    panelMidi.clear();
     jp_buttons(padBank, 3340);
-    assert(panelMidi.size() == 3 && panelMidi[0] == 0x92 && panelMidi[1] == 1);
-    jp_buttons(0, 3360);
+    assert(panelMidi.empty());
+    setMode(2);
+    jp_buttons(padBank, 3380);
+    checkShortcut(2);
+    panelMidi.clear();
+    jp_buttons(padBank, 3500);
+    jp_buttons(0, 3520);
+    assert(panelMidi.empty());
+    setMode(1);
+    jp_buttons(padBank, 3540);
+    jp_buttons(padBank, 3660);
+    assert(panelMidi == (std::vector<uint8_t>{0x92, 1, 127}));
+    jp_buttons(0, 3680);
+    assert(panelMidi == (std::vector<uint8_t>{0x82, 1, 0}));
+
+    // Hold physical SHIFT with Bluetooth, then pick the KEYS mode button.
+    profile.ctl[jp::CTL_BUTTON0 + 3] = {jp::MSG_ACTION, 0, jp::ACT_KEYS, jp::MODE_MOMENTARY, 0, 0, 0, 0};
+    jp::serializeProfile(profile, panelProfile);
+    jp_start(0);
+    constexpr uint16_t shift = 1u << 8, keys = 1u << 3;
+    physicalBluetooth = true;
+    allowProfileWrite = true;
+    jp_buttons(bluetooth | shift | keys, 20);
+    allowProfileWrite = false;
+    assert(jp::deserializeProfile(panelProfile, profile));
+    assert(profile.ctl[jp::CTL_BUTTON0 + 3].mode == jp::MODE_TOGGLE);
+    jp_buttons(bluetooth | shift, 40);
+    physicalBluetooth = false;
+    jp_buttons(0, 60);
+    jp_buttons(keys, 80);
+    jp_buttons(0, 100);
+    jp_pad(0, 900, 120);
+    jp_pad(0, 900, 150);
+    assert(previousMidi == (std::vector<uint8_t>{0xf0, 0x7d, 0x4a, 0x50, jp::EV_KEY_NOTE, 2, 48, 0xf7}));
+    assert(panelMidi[0] == 0x92 && panelMidi[1] == 48);
+    jp_pad(0, 0, 170);
+    assert(previousMidi == (std::vector<uint8_t>{0xf0, 0x7d, 0x4a, 0x50, jp::EV_KEY_NOTE, 2, 48, 0xf7}));
+    assert(panelMidi == (std::vector<uint8_t>{0x82, 48, 0}));
 
     device.side = jp::SIDE_LEFT;
     jp::serializeDevice(device, panelDevice);

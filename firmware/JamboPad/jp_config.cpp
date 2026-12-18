@@ -32,19 +32,19 @@ int scaleSteps(uint16_t mask, uint8_t steps[12]) {
 
 int keysNote(const Layer &l, int root, uint16_t mask, int octave, int row, int col, int &kind, bool allNotes) {
     int vr = 3 - row;                                   // rows counted from the bottom
-    int base = 12 * (octave + 1) + root;
+    int base = 12 * (octave + 1);
     int note;
     if (!allNotes && l.layout == KEYS_IN_KEY) {
         uint8_t steps[12];
         int n = scaleSteps(mask | 1, steps);            // the root is always in
         int k = vr * l.rowStep + col;
-        note = base + 12 * (k / n) + steps[k % n];
+        note = base + root + 12 * (k / n) + steps[k % n];
         kind = k % n == 0 ? 2 : 1;
     } else {
         // Keep all 16 pitches in MIDI range, preserving the intervals and key.
         while (base + 3 * l.rowStep + 3 > 127) base -= 12;
         note = base + vr * l.rowStep + col;
-        int rel = ((note - root) % 12 + 12) % 12;
+        int rel = (note + 12 - root) % 12;
         kind = rel == 0 ? 2 : (mask & (1u << rel)) ? 1 : 0;
     }
     return note < 0 || note > 127 ? -1 : note;

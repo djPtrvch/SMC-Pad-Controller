@@ -442,6 +442,9 @@ static void testKeysNotes() {
     CHECK(keysNote(l, 0, SCALE_MASKS[0], 3, 3, 2, kind) == 50 && kind == 1);    // D
     CHECK(keysNote(l, 0, SCALE_MASKS[0], 3, 2, 0, kind) == 52 && kind == 1);    // next row: +4
     CHECK(keysNote(l, 0, SCALE_MASKS[0], 3, 0, 0, kind) == 60 && kind == 2);    // top row: C again
+    CHECK(keysNote(l, 2, SCALE_MASKS[0], 3, 3, 0, kind) == 48 && kind == 0);
+    CHECK(keysNote(l, 2, SCALE_MASKS[1], 3, 3, 0, kind) == 48 && kind == 1);
+    CHECK(keysNote(l, 2, SCALE_MASKS[0], 3, 3, 2, kind) == 50 && kind == 2);
     l.layout = KEYS_IN_KEY;
     // A minor, in key: A C... -> A3 (57) B C D / E F G A ...
     CHECK(keysNote(l, 9, SCALE_MASKS[1], 3, 3, 0, kind) == 57 && kind == 2);
@@ -451,8 +454,8 @@ static void testKeysNotes() {
     CHECK(keysNote(l, 0, SCALE_MASKS[0], 7, 0, 3, kind) == -1 || kind >= 0);    // high octave: stays in range or -1
     l.layout = KEYS_CHROMATIC;
     l.rowStep = 12;
-    CHECK(keysNote(l, 11, SCALE_MASKS[0], 7, 0, 3, kind) == 122);
-    CHECK(keysNote(l, 11, SCALE_MASKS[0], 7, 3, 0, kind) == 83);
+    CHECK(keysNote(l, 11, SCALE_MASKS[0], 7, 0, 3, kind) == 123);
+    CHECK(keysNote(l, 11, SCALE_MASKS[0], 7, 3, 0, kind) == 84);
 }
 
 static void sideLeft(MockHal &hal) {
@@ -483,17 +486,18 @@ static void testLayersAndKeys() {
     feed(e, sysex(CMD_SET_SCALE, {9, (uint8_t)(SCALE_MASKS[1] & 0x7F), (uint8_t)(SCALE_MASKS[1] >> 7), 2}));
     CHECK(e.root() == 9 && e.scaleMask() == SCALE_MASKS[1] && e.octave() == 2);
     e.tick(0);
-    int bl = padAt(SIDE_LEFT, 3, 0);                    // bottom-left as the unit sits: the root
+    int bl = padAt(SIDE_LEFT, 3, 0);                    // fixed C in the chromatic layout
     CHECK(hal.rgb[bl] == paletteRgb(1, 127));
-    CHECK(hal.rgb[padAt(SIDE_LEFT, 3, 1)] == paletteRgb(1, DIM_LED));     // A#: outside, dim
+    CHECK(hal.rgb[padAt(SIDE_LEFT, 3, 1)] == paletteRgb(1, DIM_LED));     // C#: outside, dim
+    CHECK(hal.rgb[padAt(SIDE_LEFT, 1, 1)] == paletteRgb(5, 127));       // A: root
     hal.out.clear();
     uint32_t t = 0;
     for (int k = 0; k < 5; k++) { e.padSample(bl, 900, t); t += 3; }
-    CHECK(hal.out[0][0] == 0x93 && hal.out[0][1] == 12 * 3 + 9);     // KEYS on channel 4: A2 = 45
+    CHECK(hal.out[0][0] == 0x93 && hal.out[0][1] == 36);     // KEYS on channel 4: C2 = 36
     // octave changes while the pad is held: the note off still matches the note on
     feed(e, sysex(CMD_SET_SCALE, {9, (uint8_t)(SCALE_MASKS[1] & 0x7F), (uint8_t)(SCALE_MASKS[1] >> 7), 4}));
     e.padSample(bl, 0, t);
-    CHECK(hal.out.back()[0] == 0x83 && hal.out.back()[1] == 45);
+    CHECK(hal.out.back()[0] == 0x83 && hal.out.back()[1] == 36);
     // MUTE layer (slot 2): notes on channel 5
     e.buttonEvent(buttonAt(SIDE_LEFT, 2), true, 0);
     hal.out.clear();
@@ -556,12 +560,12 @@ static void testRootPick(Side side) {
     CHECK(e.scaleMask() == SCALE_MASKS[10]);
     checkPicker(10, SCALE_COUNT);
     e.buttonEvent(b, false, t);
-    // KEYS now starts on G
+    // The chromatic keyboard still starts on C when the root moves to G
     e.buttonEvent(buttonAt(side, 1), true, 0);
     hal.out.clear();
     int bl = padAt(side, 3, 0);
     for (int k = 0; k < 5; k++) { e.padSample(bl, 900, t); t += 3; }
-    CHECK(hal.out[0][0] == 0x93 && hal.out[0][1] == 12 * 4 + 7);
+    CHECK(hal.out[0][0] == 0x93 && hal.out[0][1] == 12 * 4);
 }
 
 static void testBluetoothAndProfileButtons() {
@@ -941,7 +945,7 @@ static void testProjectPadModes(Side side) {
 
     const int key0 = padAt(side, 3, 0), key1 = padAt(side, 3, 1);
     button(6, true);
-    CHECK(hal.rgb[key0] == 0xffffff && hal.rgb[key1] == paletteRgb(1, DIM_LED));
+    CHECK(hal.rgb[key0] == paletteRgb(5, 127) && hal.rgb[key1] == paletteRgb(1, DIM_LED));
     hal.out.clear();
     e.padSample(key1, 900, now);
     now += 20;
@@ -1054,7 +1058,7 @@ static void testSavedPadActions(Side side) {
                 engine.buttonEvent(3, true, ++now);
                 engine.tick(now);
                 CHECK(hal.led[3]);
-                if (action == ACT_KEYS) CHECK(hal.rgb[pad] == 0xffffff);
+                if (action == ACT_KEYS) CHECK(hal.rgb[pad] == paletteRgb(5, 127));
                 else if (action == ACT_LAYER) CHECK(hal.rgb[pad] == 0xff4000);
                 else CHECK(hal.rgb[pad] == 0);
                 // Saving an unrelated live edit must preserve the active mode.
