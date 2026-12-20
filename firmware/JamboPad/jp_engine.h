@@ -90,6 +90,7 @@ private:
     static const int SCALE_SHORTCUT = BUTTONS;
     uint8_t modeBehavior(const Profile &p, int button) const;
     void channelButton(int button);
+    void removeModeButton(int index);
     void sendChannelButton(int button, uint8_t mode, bool on);
     int8_t modeButtons[BUTTONS + 1] = {};
     uint8_t modeDepth = 0;
@@ -122,6 +123,7 @@ private:
 
     bool btnDown[BUTTONS] = {};
     bool btnSent[BUTTONS] = {};
+    int8_t channelSwitch = -1;
     bool toggled[CTL_KNOB0] = {};
     uint8_t hostVal[CTL_KNOB0] = {};
     uint8_t knobVal[KNOBS] = {};

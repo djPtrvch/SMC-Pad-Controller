@@ -350,25 +350,41 @@ static void checkChannelActions() {
     jp_init_identity();
     jp::Profile profile;
     jp::defaultProfile(profile, jp::SIDE_RIGHT);
+    constexpr uint16_t mix = 1u << 3, master = 1u << 4;
     for (uint8_t mode = jp::MODE_MOMENTARY; mode <= jp::MODE_SWITCH; ++mode) {
         const uint8_t action = mode == jp::MODE_TOGGLE ? jp::ACT_MASTER : jp::ACT_MIX;
         profile.ctl[jp::CTL_BUTTON0 + 3] = {jp::MSG_ACTION, 0, action, mode, 0, 0, 0, 0};
+        profile.ctl[jp::CTL_BUTTON0 + 4] = {jp::MSG_ACTION, 0, jp::ACT_MASTER, jp::MODE_SWITCH, 0, 0, 0, 0};
         jp::serializeProfile(profile, panelProfile);
         jp_start(0);
         const auto check = [&](uint8_t on) {
             assert(panelMidi == (std::vector<uint8_t>{0xf0, 0x7d, 0x4a, 0x50, jp::EV_CHANNEL_BUTTON,
                 uint8_t(action - jp::ACT_MIX), mode, on, 3, 0xf7}));
         };
-        jp_buttons(1u << 3, 1);
+        jp_buttons(mix, 1);
+        jp_tick(1);
         check(1);
+        assert((panelLights & (mix | master)) == mix);
         panelMidi.clear();
         jp_buttons(0, 2);
+        jp_tick(2);
+        assert((panelLights & (mix | master)) == (mode == jp::MODE_MOMENTARY ? 0 : mix));
         if (mode == jp::MODE_MOMENTARY) check(0);
         else {
             assert(panelMidi.empty());
             jp_buttons(1u << 3, 3);
             check(mode == jp::MODE_SWITCH);
             jp_buttons(0, 4);
+        }
+        if (mode == jp::MODE_SWITCH) {
+            jp_buttons(master, 5);
+            jp_buttons(0, 6);
+            jp_tick(6);
+            assert((panelLights & (mix | master)) == master);
+            jp_buttons(mix, 7);
+            jp_buttons(0, 8);
+            jp_tick(8);
+            assert((panelLights & (mix | master)) == mix);
         }
     }
 }
