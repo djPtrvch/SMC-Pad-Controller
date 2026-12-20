@@ -123,7 +123,7 @@ private:
 
     bool btnDown[BUTTONS] = {};
     bool btnSent[BUTTONS] = {};
-    int8_t channelSwitch = -1;
+    uint8_t channelSelection = 0;  // bit 4: selection comes from the project snapshot
     bool toggled[CTL_KNOB0] = {};
     uint8_t hostVal[CTL_KNOB0] = {};
     uint8_t knobVal[KNOBS] = {};

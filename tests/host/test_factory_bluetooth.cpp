@@ -385,6 +385,25 @@ static void checkChannelActions() {
             jp_buttons(0, 8);
             jp_tick(8);
             assert((panelLights & (mix | master)) == mix);
+            // New hosts send the active page independently of a hardware press.
+            uint8_t project[] = {0xf0, 0x7d, 0x4a, 0x50, jp::CMD_PROJECT,
+                2, 0, 0, 0, 0, 127, 16, 0, 0, 0, 1, 0, 0, 0, 0xf7};
+            const auto select = [&](uint8_t action, uint8_t track, uint16_t lights, unsigned now) {
+                project[6] = track;
+                project[18] = 64 | (action << 2);
+                jp_input(jp::Engine::PORT_BLE_MIDI, project, sizeof project);
+                jp_tick(now);
+                assert((panelLights & (mix | master)) == lights);
+            };
+            select(0, 0, 0, 9);                         // Return to the same track.
+            jp_buttons(mix, 10);
+            jp_buttons(0, 11);
+            jp_tick(11);
+            assert((panelLights & (mix | master)) == 0); // Wait for JAMbo's selection.
+            select(jp::ACT_MIX, 0, mix, 12);
+            select(jp::ACT_MASTER, 0, master, 13);
+            select(0, 1, 0, 14);                        // Switch to another track.
+
         }
     }
 }

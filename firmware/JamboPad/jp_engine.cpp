@@ -103,7 +103,6 @@ void Engine::prepareProfileChange(const Profile *next) {
         const int ctl = CTL_BUTTON0 + b;
         const Control &x = p.ctl[ctl];
         if (next && sameBinding(x, next->ctl[ctl])) continue;
-        if (channelSwitch == b) channelSwitch = -1;
         if (x.type == MSG_ACTION) {
             if (btnSent[b] || toggled[ctl]) sendChannelButton(b, x.mode, false);
         } else if (btnSent[b]) controlRelease(ctl);
@@ -512,7 +511,6 @@ __attribute__((noinline)) void Engine::toggleButtonMode(int button) {
         x.mode = previous;
         return;
     }
-    if (channelSwitch == button) channelSwitch = -1;
     for (int i = 0; i < modeDepth; ++i) {
         if (modeButtons[i] != button) continue;
         removeModeButton(i);
@@ -591,7 +589,7 @@ void Engine::channelButton(int button) {
     const Control &x = activeProfile().ctl[ctl];
     bool on = true;
     if (x.mode == MODE_TOGGLE) on = toggled[ctl] = !toggled[ctl];
-    else if (x.mode == MODE_SWITCH) channelSwitch = button;
+    else if (x.mode == MODE_SWITCH && channelSelection < 16) channelSelection = x.number;
     btnSent[button] = x.mode == MODE_MOMENTARY;
     sendChannelButton(button, x.mode, on);
 }
@@ -757,6 +755,7 @@ void Engine::midiReset(Port port) {
     if (projectPort != port) return;
     projectPort = PORTS;
     projectContext = 127;
+    channelSelection = 0;
     tracks = stepCount = muted = steps = trackFlashes = soloTracks = 0;
     soloMode = false;
     selectedTrack = playhead = 127;
@@ -1000,6 +999,9 @@ void Engine::handleSysex(const uint8_t *m, int len, Port port) {
                 pl[0] > 16 || pl[6] > 16 || (pl[4] | pl[9]) > 3) break;
             projectContext = n == 10 ? 127 : pl[10];
             trackFlashes = n == 14 ? projectMask(pl + 11) : 0;
+            // The top five bits of the flash word are outside its 16-bit mask.
+            if (n == 14 && pl[13] >= 64) channelSelection = pl[13] >> 2;
+            else channelSelection &= 15;
             tracks = pl[0];
             selectedTrack = pl[1];
             muted = projectMask(pl + 2);
@@ -1179,7 +1181,7 @@ void Engine::updateLeds() {
                 case ACT_SEQ: case ACT_MUTE: case ACT_TRACKS:
                     on = modeDepth && modeButtons[modeDepth - 1] == b; break;
                 case ACT_MIX: case ACT_MASTER:
-                    on = x.mode == MODE_SWITCH ? channelSwitch == b :
+                    on = x.mode == MODE_SWITCH ? (channelSelection & 15) == x.number :
                         x.mode == MODE_TOGGLE ? toggled[ctl] : btnDown[b];
                     break;
                 case ACT_PROFILE: on = x.a == dev.active; break;

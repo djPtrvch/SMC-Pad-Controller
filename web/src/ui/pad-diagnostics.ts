@@ -26,7 +26,7 @@ function receive(event: DeviceEvent) {
     const light = kind === 0 ? ` · LED ${led} · RGB #${rgb.toString(16).padStart(6, '0')}` : '';
     lines.push(`${side === Side.LEFT ? 'LEFT' : 'RIGHT'} · ${['PAD', 'BUTTON', 'KNOB'][kind]} ${physical} → ${logical + 1} · ${kind === 2 ? value - 64 : value ? '↓' : '↑'} · mode ${mode}${midi}${light}`);
   } else if (d.length === 10 || d.length === 11 || d.length === 14) {
-    const flashes = d.length === 14 ? `, track flashes ${d[11] | d[12] << 7 | d[13] << 14}` : '';
+    const flashes = d.length === 14 ? `, track flashes ${d[11] | d[12] << 7 | (d[13] & 3) << 14}` : '';
     lines.push(`← Project · tracks ${d[0]}, selected ${d[1] === 127 ? '—' : d[1] + 1}, mute ${d[2] | d[3] << 7 | d[4] << 14}, steps ${d[7] | d[8] << 7 | d[9] << 14}, length ${d[6]}, head ${d[5] === 127 ? '—' : d[5] + 1}${flashes}`);
   } else return;
   if (lines.length > 32) lines.shift();
