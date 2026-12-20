@@ -857,7 +857,8 @@ void Engine::handleSysex(const uint8_t *m, int len, Port port) {
                            , (uint8_t)dev.sideAssigned
 #endif
             };
-            sendSysex(CMD_HELLO | REPLY, r, sizeof r);
+            // JAMbo needs the first ten fields. This reply fits a default BLE MIDI packet.
+            sendSysex(CMD_HELLO | REPLY, r, port == PORT_BLE_MIDI ? 10 : sizeof r);
             break;
         }
         case CMD_GET_PROFILE: {
@@ -956,7 +957,7 @@ void Engine::handleSysex(const uint8_t *m, int len, Port port) {
                 traceMidi[0] = 0;
                 break;
             }
-            diagPad = pl[0] <= PADS ? pl[0] : 127;
+            diagPad = pl[0] <= PADS + 7 ? pl[0] : 127;
             diagColor = paletteRgb(pl[4], 127);
             forcePadFrame = true;
             diagUntil = clockMs + 12000;
@@ -1115,13 +1116,17 @@ uint32_t Engine::specialColor(int slot) const {
     }
     // One yellow plus 15 white flashes still fits the board's all-white budget.
     const bool flash = trackFlashes & bit;
-    if (slot == selectedTrack) return flash ? 0xFFFF30 : 0xFFC000;
+    if (slot == selectedTrack && channelSelection <= 16) return flash ? 0xFFFF30 : 0xFFC000;
     return flash ? 0x363636 : 0x181818;
 }
 
 uint32_t Engine::padColor(int pad) {
 #ifdef JAMBO_FACTORY_005
-    if (diagPad != 127) return diagPad == PADS || diagPad == gridSlot(pad) ? diagColor : 0;
+    if (diagPad != 127) {
+        const int slot = gridSlot(pad);
+        const int target = diagPad > PADS ? PADS + 1 + (slot >> 2) + (slot & 3) : slot;
+        return diagPad == PADS || diagPad == target ? diagColor : 0;
+    }
 #endif
     const Profile &p = prof[dev.active];
     bool pressed = !menuPad[pad] && (padState[pad] == PAD_ATTACK ||

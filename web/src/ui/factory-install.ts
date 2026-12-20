@@ -1,6 +1,6 @@
 import { cachedStock005 } from '../stock-cache'
 import { withBleDeadline } from '../ble-deadline'
-import { bluetoothSupported, chooseSettingsDevice, DeviceDisconnected, midiSupported } from '../device'
+import { bluetoothLink, bluetoothSupported, chooseSettingsDevice, Device, DeviceDisconnected, midiSupported } from '../device'
 import { FactoryLoaderCandidate, factoryVersion, isFirmwareUpdateAvailable, versionBeforeOta } from '../factory-device'
 import { assembleFactoryImage } from '../factory-image'
 import { t } from '../i18n'
@@ -352,6 +352,29 @@ async function flash(selected: BluetoothDevice, image: Uint8Array, expected: str
   }
 }
 
+async function showUpdateWave(selected: BluetoothDevice) {
+  let lights: Device | undefined
+  try {
+    lights = new Device(await bluetoothLink(selected))
+    const controller = lights
+    await withBleDeadline(3000, () => 'showing the firmware update lights', async signal => {
+      const colors = [2, 2, 3, 3, 4, 4, 5]
+      for (let diagonal = 0; diagonal < colors.length; diagonal++) {
+        signal.throwIfAborted()
+        await controller.diagnostic(17 + diagonal, colors[diagonal])
+        await new Promise(resolve => setTimeout(resolve, 75))
+      }
+      await controller.diagnostic(127, 0)
+    })
+  } catch {
+    // The version was already confirmed. Animation is optional when the device disconnects.
+    log('Firmware confirmed. The update lights could not be completed.')
+  } finally {
+    lights?.close()
+    if (selected.gatt?.connected) selected.gatt.disconnect()
+  }
+}
+
 async function verifyRestart(selected: BluetoothDevice, expected: string) {
   log('Reading firmware version after restart')
   status = t('Verifying firmware after restart')
@@ -362,7 +385,8 @@ async function verifyRestart(selected: BluetoothDevice, expected: string) {
   while (Date.now() + 750 < deadline) {
     await new Promise(resolve => setTimeout(resolve, 750))
     try {
-      if (await factoryVersion(selected, expected !== 'SMC-PAD_005', false, false,
+      const custom = expected !== 'SMC-PAD_005'
+      if (await factoryVersion(selected, custom, custom, false,
         Math.max(1, Math.min(5000, deadline - Date.now()))) === expected) {
         log(`Controller confirmed ${expected} after restart`)
         version = expected
@@ -370,6 +394,8 @@ async function verifyRestart(selected: BluetoothDevice, expected: string) {
         usbVersionReply = false
         status = t('Controller confirmed the installed firmware')
         percent = 100
+        changed()
+        if (custom) await showUpdateWave(selected)
         return
       }
     } catch (error) {
@@ -378,6 +404,7 @@ async function verifyRestart(selected: BluetoothDevice, expected: string) {
       log(`Version check: ${detail}`)
     }
   }
+  if (selected.gatt?.connected) selected.gatt.disconnect()
   throw new Error(`${t('Firmware version after restart could not be verified')}${detail ? ` · ${detail}` : ''}`)
 }
 

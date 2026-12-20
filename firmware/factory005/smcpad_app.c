@@ -34,8 +34,12 @@ static void flush_midi(void) {
 void jp_send_midi(const u8 *m, int n) {
     usb_midi_send_msg(1, m, n);
     if (*m == 0xf0) {
-        ble_smcpad_sinco_reply(m, n);
-        if (m[4] != 0x65 && m[4] != 0x67 && m[4] != 0x68 && m[4] != 0x69 && m[4] != 0x6c && m[4] != 0x6d && m[4] != 0x6f) return;
+        const u8 midi_hello = m[4] == 0x41 && n == 16;
+        if (!midi_hello) {
+            ble_smcpad_sinco_reply(m, n);
+            if (m[4] != 0x65 && m[4] != 0x67 && m[4] != 0x68 && m[4] != 0x69 &&
+                m[4] != 0x6c && m[4] != 0x6d && m[4] != 0x6f) return;
+        }
     }
     if (ble_smcpad_midi_ready()) {
         // Keep these short JAMbo events in a single packet, including the F7 timestamp.

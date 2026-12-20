@@ -355,6 +355,7 @@ static void checkChannelActions() {
         const uint8_t action = mode == jp::MODE_TOGGLE ? jp::ACT_MASTER : jp::ACT_MIX;
         profile.ctl[jp::CTL_BUTTON0 + 3] = {jp::MSG_ACTION, 0, action, mode, 0, 0, 0, 0};
         profile.ctl[jp::CTL_BUTTON0 + 4] = {jp::MSG_ACTION, 0, jp::ACT_MASTER, jp::MODE_SWITCH, 0, 0, 0, 0};
+        profile.ctl[jp::CTL_BUTTON0 + 5] = {jp::MSG_ACTION, 0, jp::ACT_TRACKS, jp::MODE_SWITCH, 0, 0, 0, 0};
         jp::serializeProfile(profile, panelProfile);
         jp_start(0);
         const auto check = [&](uint8_t on) {
@@ -385,6 +386,8 @@ static void checkChannelActions() {
             jp_buttons(0, 8);
             jp_tick(8);
             assert((panelLights & (mix | master)) == mix);
+            jp_buttons(1u << 5, 9);
+            jp_buttons(0, 10);
             // New hosts send the active page independently of a hardware press.
             uint8_t project[] = {0xf0, 0x7d, 0x4a, 0x50, jp::CMD_PROJECT,
                 2, 0, 0, 0, 0, 127, 16, 0, 0, 0, 1, 0, 0, 0, 0xf7};
@@ -394,18 +397,31 @@ static void checkChannelActions() {
                 jp_input(jp::Engine::PORT_BLE_MIDI, project, sizeof project);
                 jp_tick(now);
                 assert((panelLights & (mix | master)) == lights);
+                for (int slot = 0; slot < 2; ++slot) {
+                    const int pad = jp::padAt(jp::SIDE_RIGHT, 0, slot);
+                    assert(padLights[pad] == (action == 0 && slot == track ? 0xFFC000 : 0x181818));
+                }
             };
-            select(0, 0, 0, 9);                         // Return to the same track.
-            jp_buttons(mix, 10);
-            jp_buttons(0, 11);
-            jp_tick(11);
+            select(0, 0, 0, 11);                         // Return to the same track.
+            jp_buttons(mix, 12);
+            jp_buttons(0, 13);
+            jp_tick(13);
             assert((panelLights & (mix | master)) == 0); // Wait for JAMbo's selection.
-            select(jp::ACT_MIX, 0, mix, 12);
-            select(jp::ACT_MASTER, 0, master, 13);
-            select(0, 1, 0, 14);                        // Switch to another track.
+            select(jp::ACT_MIX, 0, mix, 14);
+            select(jp::ACT_MASTER, 0, master, 15);
+            select(0, 1, 0, 16);                        // Switch to another track.
 
         }
     }
+}
+
+static void checkMidiHello() {
+    const uint8_t hello[] = {0xf0, 0x7d, 0x4a, 0x50, jp::CMD_HELLO, 0xf7};
+    jp_input(jp::Engine::PORT_BLE_MIDI, hello, sizeof hello);
+    assert(panelMidi.size() == 16 && panelMidi[4] == (jp::CMD_HELLO | jp::REPLY));
+    assert(panelMidi[8] == jp::FW_PATCH && panelMidi[9] == jp::FORMAT_VERSION);
+    jp_input(jp::Engine::PORT_BLE_CFG, hello, sizeof hello);
+    assert(panelMidi.size() == 19 && panelMidi[4] == (jp::CMD_HELLO | jp::REPLY));
 }
 
 int main() {
@@ -421,10 +437,15 @@ int main() {
     testLED(4, 23, 2);
     for (int i = 0; i < jp::PADS; ++i)
         assert(padLights[i] == (i == jp::padAt(jp::SIDE_RIGHT, 1, 0) ? jp::paletteRgb(7, jp::DIM_LED) : 0));
-    testLED(16, 0, 3);
+    testLED(20, 4, 3);
+    for (int row = 0; row < 4; ++row)
+        for (int col = 0; col < 4; ++col)
+            assert(padLights[jp::padAt(jp::SIDE_RIGHT, row, col)] ==
+                (row + col == 3 ? jp::paletteRgb(4, 127) : 0));
+    testLED(16, 0, 4);
     for (unsigned rgb : padLights) assert(rgb == 0);
     const auto previousForce = forcedFrames;
-    testLED(16, 0, 4);
+    testLED(16, 0, 5);
     assert(forcedFrames == previousForce + 1);
     jp_tick(12100);
 
@@ -471,6 +492,7 @@ int main() {
     assert(padLights[top] == 0x404040 && padLights[next] == 0);
 
     checkChannelActions();
+    checkMidiHello();
     checkBluetoothShortcuts();
 
     factory005::BluetoothPanel panel(100);

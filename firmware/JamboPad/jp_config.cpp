@@ -60,6 +60,9 @@ static constexpr size_t PROFILE_RECORD_BYTES = LAYERS * 8 + CONTROLS * 8 + 6;
 static_assert(offsetof(Profile, keys) + sizeof(Keys) == PROFILE_RECORDS_AT + PROFILE_RECORD_BYTES,
               "profile byte records must be contiguous");
 
+static constexpr int SENS_BYTE_FIELDS = offsetof(Sensitivity, atMode) - offsetof(Sensitivity, attackMs) + 1;
+static_assert(SENS_BYTE_FIELDS == 11, "packed sensitivity byte fields");
+
 void serializeProfile(const Profile &p, uint8_t *o) {
     int i = 0;
     o[i++] = FORMAT_VERSION;
@@ -68,13 +71,7 @@ void serializeProfile(const Profile &p, uint8_t *o) {
     o[i++] = s.onThreshold & 0xFF;  o[i++] = s.onThreshold >> 8;
     o[i++] = s.offThreshold & 0xFF; o[i++] = s.offThreshold >> 8;
     o[i++] = s.fullScale & 0xFF;    o[i++] = s.fullScale >> 8;
-    o[i++] = s.attackMs;
-    o[i++] = s.curve;
-    o[i++] = s.velMin;
-    o[i++] = s.velMax;
-    o[i++] = s.fixedVelocity;
-    memcpy(o + i, s.custom, sizeof s.custom); i += sizeof s.custom;
-    o[i++] = s.atMode;
+    memcpy(o + i, reinterpret_cast<const uint8_t *>(&s) + offsetof(Sensitivity, attackMs), SENS_BYTE_FIELDS); i += SENS_BYTE_FIELDS;
     o[i++] = s.atThreshold & 0xFF;  o[i++] = s.atThreshold >> 8;
     o[i++] = s.atIntervalMs;
     memcpy(o + i, s.padGain, sizeof s.padGain); i += sizeof s.padGain;
@@ -89,13 +86,7 @@ bool deserializeProfile(const uint8_t *in, Profile &p) {
     s.onThreshold = in[i] | in[i + 1] << 8; i += 2;
     s.offThreshold = in[i] | in[i + 1] << 8; i += 2;
     s.fullScale = in[i] | in[i + 1] << 8; i += 2;
-    s.attackMs = in[i++];
-    s.curve = in[i++];
-    s.velMin = in[i++];
-    s.velMax = in[i++];
-    s.fixedVelocity = in[i++];
-    memcpy(s.custom, in + i, sizeof s.custom); i += sizeof s.custom;
-    s.atMode = in[i++];
+    memcpy(reinterpret_cast<uint8_t *>(&s) + offsetof(Sensitivity, attackMs), in + i, SENS_BYTE_FIELDS); i += SENS_BYTE_FIELDS;
     s.atThreshold = in[i] | in[i + 1] << 8; i += 2;
     s.atIntervalMs = in[i++];
     memcpy(s.padGain, in + i, sizeof s.padGain); i += sizeof s.padGain;
