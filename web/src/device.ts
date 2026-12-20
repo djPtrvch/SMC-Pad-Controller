@@ -22,6 +22,7 @@ export type DeviceEvent =
   | { kind: 'hit'; pad: number; peak: number; linear: number; velocity: number }
   | { kind: 'identify'; control: 'pad' | 'button' | 'knob'; index: number; value: number }
   | { kind: 'profile'; index: number }
+  | { kind: 'buttonMode'; profile: number; button: number; mode: number }
   | { kind: 'layer'; index: number }
   | { kind: 'bluetooth'; on: boolean }
   | { kind: 'midi'; bytes: Uint8Array }
@@ -85,6 +86,10 @@ export class Device {
         this.emit({ kind: 'identify', control: (['pad', 'button', 'knob'] as const)[d[0]] ?? 'pad', index: d[1], value: d[2] });
         return;
       }
+      case EV.BUTTON_MODE:
+        if (d.length === 3 && d[0] < 4 && d[1] < 10 && d[2] < 3)
+          this.emit({ kind: 'buttonMode', profile: d[0], button: d[1], mode: d[2] });
+        return;
       case EV.PROFILE:
         this.emit({ kind: 'profile', index: d[0] });
         return;

@@ -31,7 +31,7 @@ enum Command : uint8_t {
     CMD_BOOTLOADER = 0x09, CMD_FACTORY_RESET = 0x0A, CMD_IDENTIFY = 0x0B,
     CMD_SET_SCALE = 0x0C, CMD_SET_MIDI_OUT = 0x0D, CMD_SET_LAYER = 0x0E, CMD_SET_BLUETOOTH = 0x0F,
     CMD_DIN_OUT = 0x11,             // packed MIDI bytes straight to MIDI OUT, no reply (fw 0.7)
-    CMD_PROJECT = 0x13, CMD_SOLO = 0x14, CMD_BT_SHORTCUT = 0x15, EV_BT_SHORTCUT = 0x6C, EV_KEY_NOTE = 0x6D, EV_TRACE = 0x6A, EV_MUTE_MODE = 0x6B,
+    CMD_PROJECT = 0x13, CMD_SOLO = 0x14, CMD_BT_SHORTCUT = 0x15, EV_BT_SHORTCUT = 0x6C, EV_KEY_NOTE = 0x6D, EV_BUTTON_MODE = 0x6E, EV_CHANNEL_BUTTON = 0x6F, EV_TRACE = 0x6A, EV_MUTE_MODE = 0x6B,
     EV_OCTAVE = 0x68, EV_LENGTH = 0x69,
     REPLY = 0x40,                   // a reply is the command | 0x40
     EV_PRESSURE = 0x60, EV_HIT = 0x61, EV_IDENTIFY = 0x62, EV_PROFILE = 0x63, EV_LAYER = 0x64, EV_ROOT = 0x65, EV_BLUETOOTH = 0x66, EV_SCALE = 0x67,
@@ -52,7 +52,9 @@ public:
 #ifdef JAMBO_FACTORY_005
     // The factory board owns the physical Bluetooth key independently of profiles.
     void setBluetooth(bool on);
+    bool allowsModeSwitch(int button) const;
     void toggleButtonMode(int button);
+    void scaleShortcut(bool down);
     void sendKey(int pad, uint8_t velocity);
 #endif
     // inputs, each with its own parser: USB, BLE-MIDI, the Bluetooth settings service
@@ -85,7 +87,11 @@ private:
 
     // runtime keys state: from the profile, or from the app (SET_SCALE) when the profile follows it
     int curLayer = 0, baseLayer = 0;
-    int8_t modeButtons[BUTTONS] = {};
+    static const int SCALE_SHORTCUT = BUTTONS;
+    uint8_t modeBehavior(const Profile &p, int button) const;
+    void channelButton(int button);
+    void sendChannelButton(int button, uint8_t mode, bool on);
+    int8_t modeButtons[BUTTONS + 1] = {};
     uint8_t modeDepth = 0;
     uint8_t padMode = 0; // zero means the current bank
     uint8_t tracks = 0, selectedTrack = 127, stepCount = 0, playhead = 127;

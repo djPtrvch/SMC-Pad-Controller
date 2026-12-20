@@ -10,7 +10,7 @@ from uuid import UUID
 
 ROOT = Path(__file__).resolve().parents[1]
 BOARD = Path("apps/spp_and_le/board/br25")
-VERSION = "0.9.8"
+VERSION = "0.9.9"
 
 
 def replace(text, old, new):
@@ -280,7 +280,8 @@ static void enable_in_app_core(int en)""")
     sources = " ".join(str(BOARD / f"{name}.cpp") for name in ("jp_config", "jp_engine", "jp_board"))
     text = replace(mk.read_text(), "cpp_SRC_FILES :=", "cpp_SRC_FILES := " + sources)
     # Leave room for the stock resources in the smaller 005 OTA partition.
-    text = replace(text, "--plugin-opt=-pi32v2-merge-max-offset=4096", "--plugin-opt=-pi32v2-merge-max-offset=128")
+    text = replace(text, "--plugin-opt=-pi32v2-merge-max-offset=4096", "--plugin-opt=-pi32v2-merge-max-offset=8")
+    text = replace(text, "--plugin-opt=-global-merge-on-const", "")
     text = replace(text, "--plugin-opt=-inline-max-allocated-size=32", "--plugin-opt=-inline-max-allocated-size=10")
     # Merge short identical instruction tails in the release build.
     text = replace(text, "--gc-sections", "--gc-sections --plugin-opt=-tail-merge-size=1 --plugin-opt=-tail-merge-threshold=100")

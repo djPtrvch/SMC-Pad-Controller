@@ -1,7 +1,7 @@
 // LAYOUT: both units as they sit side by side (the left one turned by 180°), pad layers,
 // and the editors of a control, a layer and the KEYS scale.
 import {
-  ACTIONS, ACT_KEYS, ACT_LAYER, ACT_MUTE, ACT_ROOT, ACT_SCALE, ACT_SEQ, ACT_TRACKS, BUTTONS, BUTTON_MODES, PAD_MODE_BEHAVIORS, isPadModeAction, BUTTON_NAMES, CTL_BUTTON0, CTL_KNOB0, KEYS_LAYOUTS, KNOB_MODES, LAYERS, LAYER_CUSTOM, LAYER_KEYS, LAYER_OFF,
+  ACTIONS, ACT_MIX, ACT_MASTER, ALLOW_MODE_SWITCH, allowsModeSwitch, supportsButtonMode, ACT_KEYS, ACT_LAYER, ACT_MUTE, ACT_ROOT, ACT_SCALE, ACT_SEQ, ACT_TRACKS, BUTTONS, BUTTON_MODES, PAD_MODE_BEHAVIORS, BUTTON_NAMES, CTL_BUTTON0, CTL_KNOB0, KEYS_LAYOUTS, KNOB_MODES, LAYERS, LAYER_CUSTOM, LAYER_KEYS, LAYER_OFF,
   firmwareAtLeast, DIM_LED, SPECIAL_MODES, specialMapping, setSpecialMapping, LAYER_TYPES, MSG_ACTION, MSG_TYPES, NOTE_NAMES, PADS, PALETTE_NAMES, Profile, SCALES, Side, cssColor, isButton, isKnob,
   isPad, keysNote, knobPosition, noteName, padAt, padPosition, paletteRgb,
 } from '../protocol';
@@ -117,7 +117,8 @@ function drawUnit(svg: SVGSVGElement, u: Unit, ox: number, onTap: (u: Unit, ctl:
       const slot = padGridSlot(u, pr, pc);
       const special = specialPadPreview(p, u.side, action, slot, supportsSpecialCC(u));
       if (action !== undefined && isPickerPreview(action)) {
-        const picker = pickerPadPreview(p, action, slot);
+        const bottomUp = !u.hello || !!u.sim || u.hello.fw === '0.7.1' || firmwareAtLeast(u.hello.fw, 9, 9);
+        const picker = pickerPadPreview(p, action, bottomUp ? (3 - pr) * 4 + pc : slot);
         color = picker.color; level = 127;
         t1 = picker.label; t2 = picker.selected ? 'current' : '';
       } else if (special) {
@@ -270,30 +271,33 @@ function controlEditor(u: Unit, ctl: number): HTMLElement {
   const x = p.ctl[ctl];
   const edit = (fn: () => void) => { fn(); profileEdited(u); };
   const knob = isKnob(ctl), pad = isPad(ctl), button = isButton(ctl);
+  const shortcuts = !u.hello || !!u.sim || firmwareAtLeast(u.hello.fw, 9, 9);
   const types = knob ? ['OFF', 'CC'] : button ? [...MSG_TYPES, 'ACTION'] : [...MSG_TYPES];
   const typeIndex = knob ? (x.type ? 1 : 0) : x.type;
   const kids: (Node | null)[] = [
     field('MESSAGE', segmented(types, typeIndex, (v) => edit(() => {
       x.type = knob ? (v ? 2 : 0) : v;
       if (button && x.type !== MSG_ACTION && x.mode > 1) x.mode = 0;
-      if (x.type === MSG_ACTION) { x.number = 0; x.d = 1; x.a = freeBank(p); prepareBank(p, x.a, u.side, profileOf(app.units[1 - u.side])); }
+      if (!allowsModeSwitch(x)) x.d &= ~ALLOW_MODE_SWITCH;
+      if (x.type === MSG_ACTION) { x.number = 0; x.d = (x.d & ALLOW_MODE_SWITCH) | 1; x.a = freeBank(p); prepareBank(p, x.a, u.side, profileOf(app.units[1 - u.side])); }
     }))),
   ];
   if (x.type === MSG_ACTION) {
     const actions = [ACT_LAYER, ACT_KEYS, ACT_SCALE, ACT_ROOT, ACT_SEQ, ACT_MUTE, ACT_TRACKS].filter(v => supportsModes(u) || v < ACT_KEYS);
+    if (shortcuts) actions.push(ACT_MIX, ACT_MASTER);
     if (!actions.includes(x.number)) actions.unshift(-1);
     kids.push(field('ACTION', select(actions.map(v => v < 0 ? 'Choose an action' : ACTIONS[v]), actions.indexOf(x.number), (index) => edit(() => {
       const v = actions[index];
       if (v < 0) return;
       x.number = v;
-      if (!isPadModeAction(v) && x.mode > 1) x.mode = 0;
+      if (!supportsButtonMode(v) && x.mode > 1) x.mode = 0;
       inspectedPad = undefined;
-      x.d = +(v === 0);
+      x.d = (x.d & ALLOW_MODE_SWITCH) | +(v === 0);
       x.a = v === 0 ? freeBank(p) : 0;
       if (v === 0) { prepareBank(p, x.a, u.side, profileOf(app.units[1 - u.side])); }
     }))));
     if (x.number >= ACT_SEQ && x.number <= ACT_TRACKS) kids.push(...specialEditor(u, ctl, x.number));
-    if (supportsModes(u) && isPadModeAction(x.number))
+    if (supportsModes(u) && supportsButtonMode(x.number))
       kids.push(field('MODE', segmented(supportsSwitch(u) ? PAD_MODE_BEHAVIORS : BUTTON_MODES, x.mode,
         (v) => edit(() => { x.mode = v; }))));
     if (x.number === 0) kids.push(field('BANK', select(Array.from({ length: LAYERS }, (_, i) => String(i + 1)), x.a, (v) => edit(() => {
@@ -313,6 +317,14 @@ function controlEditor(u: Unit, ctl: number): HTMLElement {
       kids.push(field('MODE', segmented(BUTTON_MODES, x.mode, (v) => edit(() => { x.mode = v; }))));
     }
   }
+  if (shortcuts && button && allowsModeSwitch(x))
+    kids.push(h('label', { class: 'field' },
+      h('input', { type: 'checkbox', checked: !!(x.d & ALLOW_MODE_SWITCH), onchange: (e: Event) => edit(() => {
+        x.d = (x.d & ~ALLOW_MODE_SWITCH) | ((e.target as HTMLInputElement).checked ? ALLOW_MODE_SWITCH : 0);
+      }) }),
+      t('Allow Mode Switching')));
+  if (shortcuts && u.side === Side.LEFT && ctl === CTL_BUTTON0 + 1)
+    kids.push(field('Bluetooth + Pad Bank · Scale', segmented(PAD_MODE_BEHAVIORS, x.b, v => edit(() => { x.b = v; }))));
   if (button && x.type !== MSG_ACTION && (!u.hello || u.sim || firmwareAtLeast(u.hello.fw, 8, 7))) {
     const lamps = [['IDLE COLOR', 2, false], ['PRESSED COLOR', 4, true], ['HOST COLOR', 8, true]] as const;
     kids.push(...lamps.map(([label, flag, inverted]) => field(label,

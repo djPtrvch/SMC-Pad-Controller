@@ -537,14 +537,14 @@ static void testRootPick(Side side) {
     const auto checkPicker = [&](int selected, int count) {
         e.tick(0);
         for (int slot = 0; slot < PADS; ++slot) {
-            const int pad = padAt(side, slot / 4, slot % 4);
+            const int pad = padAt(side, 3 - slot / 4, slot % 4);
             CHECK(hal.rgb[pad] == (slot >= count ? 0 : paletteRgb(slot == selected ? 5 : 1, 127)));
         }
     };
     checkPicker(0, 12);
     hal.out.clear();
     uint32_t t = 0;
-    int g = padAt(side, 1, 3);                                    // second row from the top, last: 4 + 3 = G
+    int g = padAt(side, 2, 3);                                    // second row from the bottom, last: 4 + 3 = G
     for (int k = 0; k < 5; k++) { e.padSample(g, 900, t); t += 3; }
     e.padSample(g, 0, t);
     CHECK(e.root() == 7);
@@ -556,7 +556,7 @@ static void testRootPick(Side side) {
     setProfile(e, 0, p);
     e.buttonEvent(b, true, t);
     checkPicker(0, SCALE_COUNT);
-    hit(e, padAt(side, 2, 2), 900, t); // Chromatic (slot 10)
+    hit(e, padAt(side, 1, 2), 900, t); // Chromatic (slot 10)
     CHECK(e.scaleMask() == SCALE_MASKS[10]);
     checkPicker(10, SCALE_COUNT);
     e.buttonEvent(b, false, t);
@@ -636,11 +636,11 @@ static void testScalePick() {
     e.buttonEvent(sb, true, 0);
     CHECK(e.pickingScale() && !e.pickingRoot());
     e.tick(0);
-    CHECK(hal.rgb[padAt(SIDE_LEFT, 0, 0)] == paletteRgb(5, 127));      // Major (scale 0): current
-    CHECK(hal.rgb[padAt(SIDE_LEFT, 2, 3)] == 0);                       // slot 11: no scale
+    CHECK(hal.rgb[padAt(SIDE_LEFT, 3, 0)] == paletteRgb(5, 127));      // Major (scale 0): current
+    CHECK(hal.rgb[padAt(SIDE_LEFT, 1, 3)] == 0);                       // slot 11: no scale
     hal.out.clear();
     uint32_t t = 0;
-    int minor = padAt(SIDE_LEFT, 0, 1);                                // slot 1: Minor
+    int minor = padAt(SIDE_LEFT, 3, 1);                                // slot 1: Minor
     for (int k = 0; k < 5; k++) { e.padSample(minor, 900, t); t += 3; }
     e.padSample(minor, 0, t);
     CHECK(e.scaleMask() == SCALE_MASKS[1]);

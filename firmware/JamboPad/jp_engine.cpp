@@ -6,7 +6,7 @@
 
 namespace jp {
 
-static const int BTN_PAD_BANK = 1, BTN_KNOB_BANK = 2;      // held together: the profile menu
+static const int BTN_PAD_BANK = PAD_BANK_BUTTON, BTN_KNOB_BANK = 2;      // held together: the profile menu
 static const uint32_t MONITOR_MS = 33;
 
 static int clampInt(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -101,10 +101,12 @@ void Engine::prepareProfileChange(const Profile *next) {
     }
     for (int b = 0; b < BUTTONS; ++b) {
         const int ctl = CTL_BUTTON0 + b;
-        if (btnSent[b] && (!next || !sameBinding(p.ctl[ctl], next->ctl[ctl]))) {
-            controlRelease(ctl);
-            btnSent[b] = false;
-        }
+        const Control &x = p.ctl[ctl];
+        if (next && sameBinding(x, next->ctl[ctl])) continue;
+        if (x.type == MSG_ACTION && isChannelAction(x.number) && (btnSent[b] || toggled[ctl]))
+            sendChannelButton(b, x.mode, false);
+        else if (btnSent[b]) controlRelease(ctl);
+        btnSent[b] = false;
     }
     if (!next) {
 #ifndef JAMBO_FACTORY_005
@@ -113,9 +115,11 @@ void Engine::prepareProfileChange(const Profile *next) {
         modeDepth = 0;
     }
     else for (int i = modeDepth - 1; i >= 0; --i) {
-        const int c = CTL_BUTTON0 + modeButtons[i];
-        if (memcmp(&p.ctl[c], &next->ctl[c], sizeof(Control)) != 0)
-            memmove(modeButtons + i, modeButtons + i + 1, --modeDepth - i);
+        const int b = modeButtons[i];
+        const int c = CTL_BUTTON0 + b;
+        const bool changed = b == SCALE_SHORTCUT ? modeBehavior(p, b) != modeBehavior(*next, b)
+            : !sameBinding(p.ctl[c], next->ctl[c]) || p.ctl[c].a != next->ctl[c].a;
+        if (changed) memmove(modeButtons + i, modeButtons + i + 1, --modeDepth - i);
     }
     cancelSequencerPads();
     lengthPad = -1;
@@ -161,9 +165,12 @@ void Engine::applyMode() {
     int mode = 0, button = -1;
     if (modeDepth) {
         button = modeButtons[modeDepth - 1];
-        const Control &x = p.ctl[CTL_BUTTON0 + button];
-        mode = x.number;
-        if (mode == ACT_LAYER && p.layer[x.a].type != LAYER_OFF) layer = x.a;
+        if (button == SCALE_SHORTCUT) mode = ACT_SCALE;
+        else {
+            const Control &x = p.ctl[CTL_BUTTON0 + button];
+            mode = x.number;
+            if (mode == ACT_LAYER && p.layer[x.a].type != LAYER_OFF) layer = x.a;
+        }
     }
     if (mode != padMode || layer != curLayer) {
         releaseKeys();
@@ -189,16 +196,20 @@ __attribute__((noinline)) void Engine::sendMuteMode() {
     sendSysex(EV_MUTE_MODE, &active, 1);
 }
 
+uint8_t Engine::modeBehavior(const Profile &p, int button) const {
+    return button == SCALE_SHORTCUT ? p.ctl[CTL_BUTTON0 + BTN_PAD_BANK].b : p.ctl[CTL_BUTTON0 + button].mode;
+}
+
 void Engine::modeButton(int button, bool down) {
     const Profile &p = prof[dev.active];
-    const uint8_t behavior = p.ctl[CTL_BUTTON0 + button].mode;
+    const uint8_t behavior = modeBehavior(p, button);
     int index = 0;
     while (index < modeDepth && modeButtons[index] != button) ++index;
     if (behavior == MODE_SWITCH) {
         if (!down || (index < modeDepth && index == modeDepth - 1)) return;
         int held = 0;
         for (int i = 0; i < modeDepth; ++i)
-            if (p.ctl[CTL_BUTTON0 + modeButtons[i]].mode == MODE_MOMENTARY)
+            if (modeBehavior(p, modeButtons[i]) == MODE_MOMENTARY)
                 modeButtons[held++] = modeButtons[i];
         modeDepth = held;
         modeButtons[modeDepth++] = button;
@@ -478,25 +489,37 @@ __attribute__((noinline)) void Engine::sendKey(int pad, uint8_t velocity) {
     send((velocity ? 0x90 : 0x80) | key[0], key[1], velocity, 3);
 }
 
-void Engine::toggleButtonMode(int button) {
+bool Engine::allowsModeSwitch(int button) const {
+    return activeProfile().ctl[CTL_BUTTON0 + button].d & ALLOW_MODE_SWITCH;
+}
+
+void Engine::scaleShortcut(bool down) {
+    if (down || modeBehavior(activeProfile(), SCALE_SHORTCUT) == MODE_MOMENTARY)
+        modeButton(SCALE_SHORTCUT, down);
+}
+
+__attribute__((noinline)) void Engine::toggleButtonMode(int button) {
     const int ctl = CTL_BUTTON0 + button;
     Control &x = prof[dev.active].ctl[ctl];
-    if (x.type == MSG_OFF || x.type == MSG_PC || x.mode == MODE_SWITCH) return;
-    if (x.type == MSG_ACTION) {
-        if (!isPadModeAction(x.number)) return;
-        for (int i = 0; i < modeDepth; ++i) {
-            if (modeButtons[i] == button) {
-                modeButton(button, x.mode == MODE_TOGGLE);
-                break;
-            }
-        }
-    } else if (toggled[ctl]) {
-        sendMessage(ctl, false, 0);
+    const uint8_t previous = x.mode;
+    x.mode = previous == MODE_MOMENTARY ? (x.type == MSG_ACTION ? MODE_SWITCH : MODE_TOGGLE) : MODE_MOMENTARY;
+    if (!saveProfile(dev.active)) {
+        x.mode = previous;
+        return;
+    }
+    for (int i = 0; i < modeDepth; ++i) {
+        if (modeButtons[i] != button) continue;
+        memmove(modeButtons + i, modeButtons + i + 1, --modeDepth - i);
+        applyMode();
+        break;
+    }
+    if (toggled[ctl]) {
+        if (x.type == MSG_ACTION) sendChannelButton(button, previous, false);
+        else sendMessage(ctl, false, 0);
         toggled[ctl] = false;
     }
-    x.mode ^= 1;
-    profileDirty[dev.active] = true;
-    saveProfile(dev.active);
+    const uint8_t event[] = {dev.active, uint8_t(button), x.mode};
+    sendSysex(EV_BUTTON_MODE, event, sizeof event);
     ledDirty = true;
 }
 
@@ -517,7 +540,9 @@ void Engine::buttonEvent(int button, bool down, uint32_t nowMs) {
     int ctl = CTL_BUTTON0 + button;
     if (!down && btnSent[button]) {
         btnSent[button] = false;
-        controlRelease(ctl);
+        const auto &x = activeProfile().ctl[ctl];
+        if (x.type == MSG_ACTION) sendChannelButton(button, x.mode, false);
+        else controlRelease(ctl);
     }
     if (!down) {
         const Control &x = prof[dev.active].ctl[ctl];
@@ -536,6 +561,8 @@ void Engine::buttonEvent(int button, bool down, uint32_t nowMs) {
     if (x.type == MSG_ACTION) {
         if (isPadModeAction(x.number)) {
             if (down) modeButton(button, true);
+        } else if (isChannelAction(x.number)) {
+            if (down) channelButton(button);
         } else if (down) {
             buttonAction(x);
         }
@@ -545,6 +572,21 @@ void Engine::buttonEvent(int button, bool down, uint32_t nowMs) {
         controlPress(ctl, 127);
         btnSent[button] = true;
     }
+}
+
+void Engine::sendChannelButton(int button, uint8_t mode, bool on) {
+    const Control &x = activeProfile().ctl[CTL_BUTTON0 + button];
+    const uint8_t event[] = {uint8_t(x.number - ACT_MIX), mode, on, uint8_t(button)};
+    sendSysex(EV_CHANNEL_BUTTON, event, sizeof event);
+}
+
+void Engine::channelButton(int button) {
+    const int ctl = CTL_BUTTON0 + button;
+    const Control &x = activeProfile().ctl[ctl];
+    bool on = true;
+    if (x.mode == MODE_TOGGLE) on = toggled[ctl] = !toggled[ctl];
+    btnSent[button] = x.mode == MODE_MOMENTARY;
+    sendChannelButton(button, x.mode, on);
 }
 
 void Engine::buttonAction(const Control &x) {
@@ -575,8 +617,9 @@ void Engine::checkMenu() {
 }
 
 int Engine::rootSlot(int pad) const {
-    const int slot = gridSlot(pad);
-    return slot < 12 ? slot : -1;
+    int row, col;
+    padPosition((Side)dev.side, pad, row, col);
+    return row > 0 ? (3 - row) * 4 + col : -1;
 }
 
 int Engine::menuSlot(int pad) const {
@@ -1128,6 +1171,8 @@ void Engine::updateLeds() {
                 case ACT_LAYER: case ACT_ROOT: case ACT_SCALE: case ACT_KEYS:
                 case ACT_SEQ: case ACT_MUTE: case ACT_TRACKS:
                     on = modeDepth && modeButtons[modeDepth - 1] == b; break;
+                case ACT_MIX: case ACT_MASTER:
+                    on = x.mode == MODE_TOGGLE ? toggled[ctl] : btnDown[b]; break;
                 case ACT_PROFILE: on = x.a == dev.active; break;
                 case ACT_BLUETOOTH: on = dev.ble; break;
                 default: on = btnDown[b]; break;    // ROOT, SCALE, OCTAVE: while held

@@ -9,9 +9,9 @@ namespace jp {
 
 // Factory OTA builds have a distinct version from the open-smc-pad DFU build.
 #ifdef JAMBO_FACTORY_005
-static const uint8_t FW_MAJOR = 0, FW_MINOR = 9, FW_PATCH = 8;
+static const uint8_t FW_MAJOR = 0, FW_MINOR = 9, FW_PATCH = 9;
 #else
-static const uint8_t FW_MAJOR = 0, FW_MINOR = 7, FW_PATCH = 0;
+static const uint8_t FW_MAJOR = 0, FW_MINOR = 7, FW_PATCH = 1;
 #endif
 static const uint8_t FORMAT_VERSION = 3;
 
@@ -34,11 +34,15 @@ enum MsgType : uint8_t { MSG_OFF = 0, MSG_NOTE = 1, MSG_CC = 2, MSG_PC = 3, MSG_
 // number = action, a = layer. ROOT: while held, the 12 lowest pads pick the key note (C..B)
 // BLUETOOTH: Bluetooth on / off. PROFILE: a = profile (bank) 0..3.
 // SCALE: while held, the 11 lowest pads pick the scale (JAMbo's list, from the bottom-left)
-enum Action : uint8_t { ACT_LAYER = 0, ACT_OCT_UP = 1, ACT_OCT_DOWN = 2, ACT_ROOT = 3, ACT_BLUETOOTH = 4, ACT_PROFILE = 5, ACT_SCALE = 6, ACT_KEYS, ACT_SEQ, ACT_MUTE, ACT_TRACKS, ACT_COUNT };
+enum Action : uint8_t { ACT_LAYER = 0, ACT_OCT_UP = 1, ACT_OCT_DOWN = 2, ACT_ROOT = 3, ACT_BLUETOOTH = 4, ACT_PROFILE = 5, ACT_SCALE = 6, ACT_KEYS, ACT_SEQ, ACT_MUTE, ACT_TRACKS, ACT_MIX, ACT_MASTER, ACT_COUNT };
 enum ButtonMode : uint8_t { MODE_MOMENTARY = 0, MODE_TOGGLE = 1, MODE_SWITCH = 2 };
 inline bool isPadModeAction(uint8_t action) {
-    return action == ACT_LAYER || action == ACT_ROOT || (action >= ACT_SCALE && action < ACT_COUNT);
+    return action == ACT_LAYER || action == ACT_ROOT || (action >= ACT_SCALE && action <= ACT_TRACKS);
 }
+inline bool isChannelAction(uint8_t action) { return action == ACT_MIX || action == ACT_MASTER; }
+inline bool supportsButtonMode(uint8_t action) { return isPadModeAction(action) || isChannelAction(action); }
+static const uint8_t ALLOW_MODE_SWITCH = 16;
+static const int PAD_BANK_BUTTON = 1;
 enum KnobMode : uint8_t { KNOB_ABS = 0, KNOB_REL64 = 1, KNOB_REL2C = 2, KNOB_RELSIGN = 3 };
 enum Curve : uint8_t {
     CURVE_LINEAR = 0, CURVE_SOFT, CURVE_HARD, CURVE_EXP, CURVE_LOG, CURVE_SCURVE, CURVE_FIXED, CURVE_CUSTOM,
@@ -53,6 +57,7 @@ enum Thru : uint8_t { THRU_OFF = 0, THRU_CLOCK = 1, THRU_ALL = 2, THRU_NOTES = 3
 // One control (8 bytes on the wire). Meaning of a..d:
 //   pad     a = idle colour, b = pressed colour, c = host colour (palette 0..15)
 //   button  type ACTION: number = Action, a = layer (ACT_LAYER)
+//           d bit 4 = Allow Mode Switching; physical Pad Bank b = Bluetooth Scale mode
 //   knob    a = min, b = max (min > max: inverted), c = speed (steps per detent, 1..16)
 struct Control {
     uint8_t type, channel, number, mode;    // channel 0..15; mode: ButtonMode (pads, buttons) or KnobMode

@@ -88,10 +88,11 @@ jp::Engine *engine;
 factory005::BluetoothPanel bluetoothPanel;
 constexpr uint16_t bluetoothBit = 1u << factory005::BluetoothButton;
 constexpr uint16_t padBankBit = 1u << 1;
-constexpr uint16_t shiftBit = 1u << 8;
-uint16_t lastButtons;
-uint32_t bankPressedAt;
-bool bankPending;
+constexpr uint16_t knobBankBit = 1u << 2;
+constexpr uint32_t chordWindowMs = 120;
+uint16_t lastButtons, pendingButtons, consumedButtons;
+uint32_t bankPressedAt[3];
+bool scaleHeld;
 uint8_t shortcutMode;
 
 void shortcutEvent(uint8_t value) {
@@ -101,7 +102,7 @@ void shortcutEvent(uint8_t value) {
 
 bool rightShortcut(uint16_t buttons) {
     return reportedSide == jp::SIDE_RIGHT &&
-        (shortcutMode == 2 || (shortcutMode == 1 && (buttons & 1)));
+        (shortcutMode == 2 || (buttons & bluetoothBit));
 }
 
 void useRightShortcut(uint8_t value) {
@@ -133,8 +134,8 @@ extern "C" void jp_start(uint32_t now) {
     board = new(hw) Board();
     engine = new(state) jp::Engine(*board);
     bluetoothPanel = factory005::BluetoothPanel(now);
-    lastButtons = shortcutMode = 0;
-    bankPending = false;
+    lastButtons = pendingButtons = consumedButtons = shortcutMode = 0;
+    scaleHeld = false;
     engine->begin(now);
 }
 extern "C" void jp_tick(uint32_t now) {
@@ -144,7 +145,7 @@ extern "C" void jp_tick(uint32_t now) {
 extern "C" void jp_pad(int p, uint16_t raw, uint32_t now) { engine->padSample(p, raw, now); }
 extern "C" void jp_knob(int k, int delta) {
     // Bottom-right of the right board is position 16 in JAMbo's 4×4 grid.
-    if (k == 1 && rightShortcut(lastButtons)) {
+    if (k == 1 && shortcutMode && rightShortcut(lastButtons)) {
         const int steps = delta < -32 ? -32 : delta > 32 ? 32 : delta;
         useRightShortcut(64 + steps);
     } else {
@@ -155,39 +156,50 @@ extern "C" void jp_buttons(uint16_t mask, uint32_t now) {
     const uint16_t changed = mask ^ lastButtons;
     lastButtons = mask;
     if ((changed & 1) && reportedSide == jp::SIDE_LEFT) shortcutEvent(mask & 1);
-    uint16_t normal = changed;
-    const uint16_t modifiers = bluetoothBit | shiftBit;
-    const bool editMode = (mask & modifiers) == modifiers;
-    if (editMode) {
-        bluetoothPanel.consume();
-        normal &= ~shiftBit;
-    }
-    // Hold the normal Pad Bank action briefly to let either BT edge arrive first.
-    if (reportedSide == jp::SIDE_RIGHT && shortcutMode) {
-        if (!editMode && (changed & mask & padBankBit)) {
-            bankPending = true;
-            bankPressedAt = now;
-            normal &= ~padBankBit;
-        }
-        if (bankPending) {
-            if ((mask & padBankBit) && rightShortcut(mask)) {
-                bankPending = false;
-                useRightShortcut(2);
-            } else if (!(mask & padBankBit) || now - bankPressedAt >= 120) {
-                bankPending = false;
-                engine->buttonEvent(1, true, now);
-            }
-        }
-    } else {
-        bankPending = false;
+    const bool local = mask & bluetoothBit;
+    const bool right = reportedSide == jp::SIDE_RIGHT;
+    if (scaleHeld && (!local || !(mask & padBankBit))) {
+        scaleHeld = false;
+        engine->scaleShortcut(false);
     }
     for (int b = 0; b < jp::BUTTONS; ++b) {
         const uint16_t bit = 1u << b;
-        if (!(normal & bit)) continue;
-        if (editMode && (mask & bit) && !(bit & modifiers))
-            engine->toggleButtonMode(b);
-        else
-            engine->buttonEvent(b, mask & bit, now);
+        const bool down = mask & bit;
+        const bool edge = changed & bit;
+        const bool special = bit == padBankBit || (right && bit == knobBankBit);
+        if (edge && down) {
+            if (special) {
+                pendingButtons |= bit;
+                bankPressedAt[b] = now;
+            } else if (local && b != factory005::BluetoothButton && engine->allowsModeSwitch(b)) {
+                bluetoothPanel.consume();
+                consumedButtons |= bit;
+                engine->toggleButtonMode(b);
+                continue;
+            }
+        }
+        if (pendingButtons & bit) {
+            const uint32_t age = now - bankPressedAt[b];
+            const bool chord = local || (right && bit == padBankBit && shortcutMode == 2);
+            if (down && age <= chordWindowMs && chord) {
+                pendingButtons &= ~bit;
+                consumedButtons |= bit;
+                if (local) bluetoothPanel.consume();
+                if (right) shortcutEvent(bit == padBankBit ? 2 : 3);
+                else {
+                    scaleHeld = true;
+                    engine->scaleShortcut(true);
+                }
+            } else if (!down || age >= chordWindowMs) {
+                pendingButtons &= ~bit;
+                engine->buttonEvent(b, true, now);
+                if (!down) engine->buttonEvent(b, false, now);
+            }
+        } else if (consumedButtons & bit) {
+            if (!down) consumedButtons &= ~bit;
+        } else if (edge) {
+            engine->buttonEvent(b, down, now);
+        }
     }
     if (bluetoothPanel.sampleDue(now)) {
         uint8_t frame[16];

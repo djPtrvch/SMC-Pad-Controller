@@ -184,12 +184,14 @@ void sanitize(Profile &p) {
                 x.a = 0;
             }
             const bool action = x.type == MSG_ACTION;
-            if (x.mode > (action && isPadModeAction(x.number) ? MODE_SWITCH : MODE_TOGGLE))
+            if (x.mode > (action && supportsButtonMode(x.number) ? MODE_SWITCH : MODE_TOGGLE))
                 x.mode = MODE_MOMENTARY;
             const bool bank = action && x.number == ACT_LAYER;
-            if (bank && !x.d) x.mode = MODE_TOGGLE;  // 0.8.5 Bank was always latched
-            x.d = x.type == MSG_ACTION ? (uint8_t)bank : x.d & 14;
-            x.b = x.c = 0;
+            if (bank && !(x.d & 1)) x.mode = MODE_TOGGLE;  // 0.8.5 Bank was always latched
+            const bool eligible = action ? supportsButtonMode(x.number) : x.type == MSG_NOTE || x.type == MSG_CC;
+            x.d = (action ? (uint8_t)bank : x.d & 14) | (eligible ? x.d & ALLOW_MODE_SWITCH : 0);
+            if (c != CTL_BUTTON0 + PAD_BANK_BUTTON || x.b > MODE_SWITCH) x.b = 0;
+            x.c = 0;
         } else {
             if (x.type > MSG_PC) x.type = MSG_OFF;
             if (x.mode > MODE_TOGGLE) x.mode = MODE_MOMENTARY;

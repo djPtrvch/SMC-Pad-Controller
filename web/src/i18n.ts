@@ -220,6 +220,7 @@ const RU: Record<string, string> = {
   'IDENTIFY: touch a control on a pad — it lights up here. Check that the drawing matches the device.':
     'ОПОЗНАТЬ: нажмите элемент на пэде — он подсветится здесь. Проверьте, что схема совпадает с устройством.',
   IDENTIFY: 'ОПОЗНАТЬ', 'Virtual pad:': 'Виртуальный пэд:', HIT: 'УДАР', TURN: 'ПОВОРОТ', PRESS: 'НАЖАТЬ',
+  'Allow Mode Switching': 'Разрешить переключение режима', 'Bluetooth + Pad Bank · Scale': 'Bluetooth + Pad Bank · Гамма',
   MESSAGE: 'СООБЩЕНИЕ', NOTE: 'НОТА', ACTION: 'ДЕЙСТВИЕ', CHANNEL: 'КАНАЛ', 'CC NUMBER': 'НОМЕР CC', PROGRAM: 'ПРОГРАММА',
   MODE: 'РЕЖИМ', MOMENTARY: 'МОМЕНТАЛЬНЫЙ', TOGGLE: 'ВКЛ-ВЫКЛ', SWITCH: 'ПЕРЕКЛЮЧЕНИЕ', 'LEFT CONTROLLER': 'ЛЕВЫЙ КОНТРОЛЛЕР', 'RIGHT CONTROLLER': 'ПРАВЫЙ КОНТРОЛЛЕР', MIN: 'МИН', MAX: 'МАКС', SPEED: 'СКОРОСТЬ',
   'min > max: inverted': 'мин > макс — наоборот', 'steps per click': 'шагов на щелчок',

@@ -126,6 +126,9 @@ static void checkPhysicalLights(jp::Side side, uint8_t mode, uint8_t type) {
             jp_tick(now);
             continue;
         }
+        now += 120;
+        jp_buttons(bit, now);
+        jp_tick(now);
         checkMidi(true);
         assert(panelLights == (bluetooth | bit));
         panelMidi.clear();
@@ -134,6 +137,8 @@ static void checkPhysicalLights(jp::Side side, uint8_t mode, uint8_t type) {
         if (mode == jp::MODE_TOGGLE) {
             assert(panelMidi.empty() && panelLights == (bluetooth | bit));
             jp_buttons(bit, ++now);
+            now += 120;
+            jp_buttons(bit, now);
             jp_tick(now);
             checkMidi(false);
             assert(panelLights == bluetooth);
@@ -246,20 +251,48 @@ static void checkBluetoothShortcuts() {
     jp_buttons(0, 3680);
     assert(panelMidi == (std::vector<uint8_t>{0x82, 1, 0}));
 
-    // Hold physical SHIFT with Bluetooth, then pick the KEYS mode button.
-    profile.ctl[jp::CTL_BUTTON0 + 3] = {jp::MSG_ACTION, 0, jp::ACT_KEYS, jp::MODE_MOMENTARY, 0, 0, 0, 0};
+    // Both special shortcuts win over button mode switching.
+    profile.ctl[jp::CTL_BUTTON0 + 1].d |= jp::ALLOW_MODE_SWITCH;
+    profile.ctl[jp::CTL_BUTTON0 + 2].d |= jp::ALLOW_MODE_SWITCH;
+    profile.ctl[jp::CTL_BUTTON0 + 3] = {jp::MSG_ACTION, 0, jp::ACT_KEYS, jp::MODE_MOMENTARY, 0, 0, 0, jp::ALLOW_MODE_SWITCH};
+    profile.ctl[jp::CTL_BUTTON0 + 4] = {jp::MSG_CC, 3, 44, jp::MODE_MOMENTARY, 0, 0, 0, jp::ALLOW_MODE_SWITCH};
     jp::serializeProfile(profile, panelProfile);
     jp_start(0);
-    constexpr uint16_t shift = 1u << 8, keys = 1u << 3;
+    constexpr uint16_t keys = 1u << 3, cc = 1u << 4, knobBank = 1u << 2;
+    // Bank first, then Bluetooth. Releasing Bluetooth before either bank
+    // must not dispatch a normal bank press or release.
+    panelMidi.clear();
+    jp_buttons(knobBank, 1);
+    assert(panelMidi.empty());
+    physicalBluetooth = true;
+    jp_buttons(bluetooth | knobBank, 20);
+    checkShortcut(3);
+    jp_buttons(bluetooth | knobBank | padBank, 21);
+    checkShortcut(2);
+    physicalBluetooth = false;
+    panelMidi.clear();
+    jp_buttons(knobBank | padBank, 22);
+    jp_buttons(0, 23);
+    assert(panelMidi.empty());
+
     physicalBluetooth = true;
     allowProfileWrite = true;
-    jp_buttons(bluetooth | shift | keys, 20);
+    jp_buttons(bluetooth | keys, 24);
+    const auto modeEvent = [](uint8_t button, uint8_t mode) {
+        return std::vector<uint8_t>{0xf0, 0x7d, 0x4a, 0x50, jp::EV_BUTTON_MODE, 0, button, mode, 0xf7};
+    };
+    assert(panelMidi == modeEvent(3, jp::MODE_SWITCH));
+    jp_buttons(bluetooth | cc, 26);
+    assert(panelMidi == modeEvent(4, jp::MODE_TOGGLE));
+    jp_buttons(bluetooth, 28);
     allowProfileWrite = false;
     assert(jp::deserializeProfile(panelProfile, profile));
-    assert(profile.ctl[jp::CTL_BUTTON0 + 3].mode == jp::MODE_TOGGLE);
-    jp_buttons(bluetooth | shift, 40);
+    assert(profile.ctl[jp::CTL_BUTTON0 + 3].mode == jp::MODE_SWITCH);
+    assert(profile.ctl[jp::CTL_BUTTON0 + 4].mode == jp::MODE_TOGGLE);
+    assert(profile.ctl[jp::CTL_BUTTON0 + 3].d & jp::ALLOW_MODE_SWITCH);
+    // Restart the engine to prove the active profile was written.
     physicalBluetooth = false;
-    jp_buttons(0, 60);
+    jp_start(60);
     jp_buttons(keys, 80);
     jp_buttons(0, 100);
     jp_pad(0, 900, 120);
@@ -277,6 +310,13 @@ static void checkBluetoothShortcuts() {
     physicalBluetooth = true;
     jp_buttons(bluetooth, 20);
     checkShortcut(1);
+    jp_buttons(bluetooth | padBank, 22);
+    const int minor = jp::padAt(jp::SIDE_LEFT, 3, 1);
+    jp_pad(minor, 900, 23);
+    jp_pad(minor, 900, 39);
+    assert(panelMidi[4] == jp::EV_SCALE && panelMidi[5] == 1);
+    jp_pad(minor, 0, 39);
+    jp_buttons(bluetooth, 40);
     setMode(3); // the host consumed a shortcut on the right controller
     for (unsigned now = 40; now <= 3200; now += 20) jp_buttons(bluetooth, now);
     assert(peerSwitches == 0 && radio);
@@ -301,6 +341,36 @@ static void checkBluetoothShortcuts() {
     assert(peerSwitches == 1 && radio);
     physicalBluetooth = false;
     for (unsigned now = 7400; now <= 7460; now += 20) jp_buttons(0, now);
+}
+
+static void checkChannelActions() {
+    jp::Device device;
+    jp::defaultDevice(device);
+    jp::serializeDevice(device, panelDevice);
+    jp_init_identity();
+    jp::Profile profile;
+    jp::defaultProfile(profile, jp::SIDE_RIGHT);
+    for (uint8_t mode = jp::MODE_MOMENTARY; mode <= jp::MODE_SWITCH; ++mode) {
+        const uint8_t action = mode == jp::MODE_TOGGLE ? jp::ACT_MASTER : jp::ACT_MIX;
+        profile.ctl[jp::CTL_BUTTON0 + 3] = {jp::MSG_ACTION, 0, action, mode, 0, 0, 0, 0};
+        jp::serializeProfile(profile, panelProfile);
+        jp_start(0);
+        const auto check = [&](uint8_t on) {
+            assert(panelMidi == (std::vector<uint8_t>{0xf0, 0x7d, 0x4a, 0x50, jp::EV_CHANNEL_BUTTON,
+                uint8_t(action - jp::ACT_MIX), mode, on, 3, 0xf7}));
+        };
+        jp_buttons(1u << 3, 1);
+        check(1);
+        panelMidi.clear();
+        jp_buttons(0, 2);
+        if (mode == jp::MODE_MOMENTARY) check(0);
+        else {
+            assert(panelMidi.empty());
+            jp_buttons(1u << 3, 3);
+            check(mode == jp::MODE_SWITCH);
+            jp_buttons(0, 4);
+        }
+    }
 }
 
 int main() {
@@ -365,6 +435,7 @@ int main() {
     draw(6);
     assert(padLights[top] == 0x404040 && padLights[next] == 0);
 
+    checkChannelActions();
     checkBluetoothShortcuts();
 
     factory005::BluetoothPanel panel(100);

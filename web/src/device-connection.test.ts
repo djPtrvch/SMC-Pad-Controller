@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { BLE_CHAR, BLE_SERVICE, Device, DeviceDisconnected, bluetoothLink, chooseSettingsDevice, pairMidiPorts } from './device'
 import { factoryVersion, versionBeforeOta } from './factory-device'
-import { CMD, EV, FORMAT_VERSION, REPLY, Side, parseSysex, sysex } from './protocol'
+import { CMD, CTL_BUTTON0, EV, FORMAT_VERSION, REPLY, Side, parseSysex, sysex } from './protocol'
 import { connectRcsp } from './rcsp-gatt'
 import { app, attach, detach, profileEdited, releaseBluetoothSettings, saveProfiles } from './state'
 import { SimDevice } from './sim'
@@ -386,4 +386,22 @@ it('restores the active Identify state and routes pad events after a settings re
   await vi.waitFor(() => expect(app.flash.has(`${Side.RIGHT}:2`)).toBe(true))
   await current.identify(false)
   expect(send).toHaveBeenLastCalledWith(sysex(CMD.IDENTIFY, [0]))
+})
+
+it('reflects hardware mode changes in the reported profile and pending edits only', async () => {
+  vi.stubGlobal('window', globalThis)
+  const sim = new SimDevice(Side.RIGHT)
+  const dev = new Device(sim)
+  await attach(dev, sim)
+  const right = app.units[Side.RIGHT]
+  const control = CTL_BUTTON0 + 3
+  const previousMode = right.profiles[0].ctl[control].mode
+  right.profiles[1].name = 'Edited'
+  profileEdited(right, 1)
+  sim.onMessage?.(sysex(EV.BUTTON_MODE, [1, 3, 1]))
+  expect(right.profiles[0].ctl[control].mode).toBe(previousMode)
+  expect(right.profiles[1].ctl[control].mode).toBe(1)
+  await saveProfiles(right)
+  expect(sim.profiles[1].ctl[control].mode).toBe(1)
+  expect(sim.profiles[1].name).toBe('Edited')
 })

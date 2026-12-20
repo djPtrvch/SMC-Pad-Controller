@@ -14,7 +14,8 @@ export const DEVICE_BYTES = 6;
 export const enum Side { RIGHT = 0, LEFT = 1 }
 export const MSG_TYPES = ['OFF', 'NOTE', 'CC', 'PC'] as const;
 export const MSG_ACTION = 4;
-export const ACTIONS = ['PAD BANK', 'OCTAVE UP', 'OCTAVE DOWN', 'KEY NOTE', 'BLUETOOTH', 'PROFILE (ALL SETTINGS)', 'SCALE', 'KEYBOARD', 'SEQUENCER', 'MUTE', 'TRACKS'] as const;
+export const ACTIONS = ['PAD BANK', 'OCTAVE UP', 'OCTAVE DOWN', 'KEY NOTE', 'BLUETOOTH', 'PROFILE (ALL SETTINGS)', 'SCALE', 'KEYBOARD', 'SEQUENCER', 'MUTE', 'TRACKS', 'MIX', 'MASTER'] as const;
+export const ACT_MIX = 11, ACT_MASTER = 12, ALLOW_MODE_SWITCH = 16;
 export const ACT_LAYER = 0, ACT_ROOT = 3, ACT_BLUETOOTH = 4, ACT_PROFILE = 5, ACT_SCALE = 6;
 export const ACT_KEYS = 7, ACT_SEQ = 8, ACT_MUTE = 9, ACT_TRACKS = 10;
 export const SPECIAL_MODES = [ACT_SEQ, ACT_MUTE, ACT_TRACKS] as const;
@@ -36,7 +37,7 @@ export const SCALES: { name: string; short: string; mask: number }[] = [
 export const BUTTON_MODES = ['MOMENTARY', 'TOGGLE'] as const;
 export const PAD_MODE_BEHAVIORS = [...BUTTON_MODES, 'SWITCH'] as const;
 export const isPadModeAction = (action: number) =>
-  action === ACT_LAYER || action === ACT_ROOT || (action >= ACT_SCALE && action < ACTIONS.length);
+  action === ACT_LAYER || action === ACT_ROOT || (action >= ACT_SCALE && action <= ACT_TRACKS);
 export const KNOB_MODES = ['ABSOLUTE', 'REL OFFSET 64', "REL 2'S COMPL.", 'REL SIGNED BIT'] as const;
 export const CURVES = ['LINEAR', 'SOFT', 'HARD', 'EXP', 'LOG', 'S-CURVE', 'FIXED', 'CUSTOM'] as const;
 export const CURVE_FIXED = 6, CURVE_CUSTOM = 7;
@@ -51,6 +52,9 @@ export const PALETTE = [
   0x00ff80, 0x00ffff, 0x0080ff, 0x0000ff, 0x4000ff, 0x8000ff, 0xff00ff, 0xff0080,
 ];
 export const PALETTE_NAMES = ['OFF', 'WHITE', 'RED', 'ORANGE-RED', 'ORANGE', 'YELLOW', 'LIME', 'GREEN', 'MINT', 'CYAN', 'SKY', 'BLUE', 'INDIGO', 'VIOLET', 'MAGENTA', 'PINK'];
+
+export const supportsButtonMode = (action: number) => isPadModeAction(action) || action === ACT_MIX || action === ACT_MASTER;
+export const allowsModeSwitch = (x: Control) => x.type === MSG_ACTION ? supportsButtonMode(x.number) : x.type === 1 || x.type === 2;
 
 export interface Control { type: number; channel: number; number: number; mode: number; a: number; b: number; c: number; d: number }
 export interface Sensitivity {
@@ -168,11 +172,12 @@ export function sanitize(p: Profile): void {
       } else {
         x.a = 0;
       }
-      if (x.mode > (x.type === MSG_ACTION && isPadModeAction(x.number) ? 2 : 1)) x.mode = 0;
+      if (x.mode > (x.type === MSG_ACTION && supportsButtonMode(x.number) ? 2 : 1)) x.mode = 0;
       const bank = x.type === MSG_ACTION && x.number === 0;
-      if (bank && !x.d) x.mode = 1;
-      x.d = x.type === MSG_ACTION ? +bank : x.d & 14;
-      x.b = x.c = 0;
+      if (bank && !(x.d & 1)) x.mode = 1;
+      x.d = (x.type === MSG_ACTION ? +bank : x.d & 14) | (allowsModeSwitch(x) ? x.d & ALLOW_MODE_SWITCH : 0);
+      if (c !== CTL_BUTTON0 + 1 || x.b > 2) x.b = 0;
+      x.c = 0;
     } else {
       if (x.type > 3) x.type = 0;
       if (x.mode > 1) x.mode = 0;
@@ -379,7 +384,7 @@ export const CMD = {
   DIN_OUT: 0x11, // from the app (JAMbo): packed MIDI bytes to MIDI OUT, fw 0.7.0+
 } as const;
 export const REPLY = 0x40;
-export const EV = { PRESSURE: 0x60, HIT: 0x61, IDENTIFY: 0x62, PROFILE: 0x63, LAYER: 0x64, ROOT: 0x65, BLUETOOTH: 0x66, SCALE: 0x67 } as const;
+export const EV = { PRESSURE: 0x60, HIT: 0x61, IDENTIFY: 0x62, PROFILE: 0x63, LAYER: 0x64, ROOT: 0x65, BLUETOOTH: 0x66, SCALE: 0x67, BUTTON_MODE: 0x6e } as const;
 
 export const sysex = (cmd: number, data: ArrayLike<number> = []) => Uint8Array.from([...SYSEX_ID, cmd, ...Array.from(data), 0xf7]);
 

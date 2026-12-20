@@ -177,6 +177,16 @@ export async function attach(dev: Device, sim: SimDevice | null, verified?: Hell
       if (e.value) app.selected = { side: u.side, ctl };
       changed();
     }
+    if (e.kind === 'buttonMode') {
+      const ctl = CTL_BUTTON0 + e.button;
+      u.profiles[e.profile].ctl[ctl].mode = e.mode;
+      const pending = profileEdits.get(dev)?.pending.get(e.profile);
+      if (pending) {
+        pending.profile.ctl[ctl].mode = e.mode;
+        if (pending.sent) profileEdited(u, e.profile);
+        else changed();
+      } else changed();
+    }
     if (e.kind === 'profile' && u.hello) {
       if (u.editing === u.hello.active) u.editing = e.index;
       u.hello.active = e.index;

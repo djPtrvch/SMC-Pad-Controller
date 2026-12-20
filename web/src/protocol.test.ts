@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
-  ACT_SEQ, CTL_BUTTON0, CTL_KNOB0, CURVES, MSG_ACTION, PROFILE_BYTES, SCALES, Side, defaultProfile, deserializeProfile, keysNote, pack7, packedSize, paletteRgb, serializeProfile, unpack7, velocityLut,
+  ACT_MIX, ACT_SEQ, ALLOW_MODE_SWITCH, CTL_BUTTON0, CTL_KNOB0, CURVES, MSG_ACTION, PROFILE_BYTES, SCALES, Side, defaultProfile, deserializeProfile, keysNote, pack7, packedSize, paletteRgb, serializeProfile, unpack7, velocityLut,
 } from './protocol';
 
 // written by the firmware's host tests (tests/host/run.sh)
@@ -74,4 +74,15 @@ it('keeps saved MIDI assignments while migrating old Bank actions and retaining 
   expect(paletteRgb(23, 127)).toBe(0x001800);
   expect(paletteRgb(27, 127)).toBe(0x000018);
   expect(paletteRgb(34, 16)).toBe(0xff0000);
+});
+
+it('preserves the mode-switch flag and the separate Bluetooth Scale mode in v3 profiles', () => {
+  const p = defaultProfile(Side.LEFT);
+  Object.assign(p.ctl[CTL_BUTTON0 + 1], { type: MSG_ACTION, number: 0, mode: 0, b: 2, d: 1 | ALLOW_MODE_SWITCH });
+  Object.assign(p.ctl[CTL_BUTTON0 + 2], { type: MSG_ACTION, number: ACT_MIX, mode: 2, d: ALLOW_MODE_SWITCH });
+  Object.assign(p.ctl[CTL_BUTTON0 + 3], { type: 2, mode: 1, d: 6 | ALLOW_MODE_SWITCH });
+  const q = deserializeProfile(serializeProfile(p))!;
+  expect(q.ctl[CTL_BUTTON0 + 1]).toMatchObject({ mode: 0, b: 2, d: 17 });
+  expect(q.ctl[CTL_BUTTON0 + 2]).toMatchObject({ number: ACT_MIX, mode: 2, d: 16 });
+  expect(q.ctl[CTL_BUTTON0 + 3]).toMatchObject({ mode: 1, d: 22 });
 });
