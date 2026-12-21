@@ -377,7 +377,45 @@ static void checkChannelActions() {
             check(mode == jp::MODE_SWITCH);
             jp_buttons(0, 4);
         }
-        if (mode == jp::MODE_SWITCH) {
+        const auto select = [&](uint8_t action, uint8_t track, uint16_t lights, unsigned now) {
+            uint8_t project[] = {0xf0, 0x7d, 0x4a, 0x50, jp::CMD_PROJECT,
+                2, track, 0, 0, 0, 127, 16, 0, 0, 0, 1, 0, 0, uint8_t(64 | (action << 2)), 0xf7};
+            jp_input(jp::Engine::PORT_BLE_MIDI, project, sizeof project);
+            jp_tick(now);
+            assert((panelLights & (mix | master)) == lights);
+            for (int slot = 0; slot < 2; ++slot) {
+                const int pad = jp::padAt(jp::SIDE_RIGHT, 0, slot);
+                assert(padLights[pad] == (action == 0 && slot == track ? 0xFFC000 : 0x181818));
+            }
+        };
+        if (mode != jp::MODE_SWITCH) {
+            jp_buttons(1u << 5, 5);
+            jp_buttons(0, 6);
+        }
+        if (mode == jp::MODE_MOMENTARY) {
+            select(0, 1, 0, 7);
+            jp_buttons(mix, 8);
+            select(0, 1, mix, 8);
+            jp_buttons(0, 9);
+            select(0, 1, 0, 9);
+        } else if (mode == jp::MODE_TOGGLE) {
+            select(jp::ACT_MASTER, 0, mix | master, 7);
+            panelMidi.clear();
+            jp_buttons(mix, 8);
+            check(0);
+            jp_buttons(0, 9);
+            select(0, 0, 0, 10);
+            // Touchscreen or another controller can move selection while this button is lit.
+            select(jp::ACT_MASTER, 0, mix | master, 11);
+            select(jp::ACT_MIX, 0, 0, 12);
+            select(0, 1, 0, 13);
+            panelMidi.clear();
+            jp_buttons(mix, 14);
+            check(1);
+            jp_buttons(0, 15);
+            select(jp::ACT_MASTER, 1, mix | master, 16);
+            select(0, 0, 0, 17);
+        } else {
             jp_buttons(master, 5);
             jp_buttons(0, 6);
             jp_tick(6);
@@ -388,20 +426,6 @@ static void checkChannelActions() {
             assert((panelLights & (mix | master)) == mix);
             jp_buttons(1u << 5, 9);
             jp_buttons(0, 10);
-            // New hosts send the active page independently of a hardware press.
-            uint8_t project[] = {0xf0, 0x7d, 0x4a, 0x50, jp::CMD_PROJECT,
-                2, 0, 0, 0, 0, 127, 16, 0, 0, 0, 1, 0, 0, 0, 0xf7};
-            const auto select = [&](uint8_t action, uint8_t track, uint16_t lights, unsigned now) {
-                project[6] = track;
-                project[18] = 64 | (action << 2);
-                jp_input(jp::Engine::PORT_BLE_MIDI, project, sizeof project);
-                jp_tick(now);
-                assert((panelLights & (mix | master)) == lights);
-                for (int slot = 0; slot < 2; ++slot) {
-                    const int pad = jp::padAt(jp::SIDE_RIGHT, 0, slot);
-                    assert(padLights[pad] == (action == 0 && slot == track ? 0xFFC000 : 0x181818));
-                }
-            };
             select(0, 0, 0, 11);                         // Return to the same track.
             jp_buttons(mix, 12);
             jp_buttons(0, 13);

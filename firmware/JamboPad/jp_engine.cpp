@@ -588,7 +588,10 @@ void Engine::channelButton(int button) {
     const int ctl = CTL_BUTTON0 + button;
     const Control &x = activeProfile().ctl[ctl];
     bool on = true;
-    if (x.mode == MODE_TOGGLE) on = toggled[ctl] = !toggled[ctl];
+    if (x.mode == MODE_TOGGLE) {
+        on = channelSelection >= 16 ? (channelSelection & 15) != x.number : !toggled[ctl];
+        toggled[ctl] = on;
+    }
     else if (x.mode == MODE_SWITCH && channelSelection < 16) channelSelection = x.number;
     btnSent[button] = x.mode == MODE_MOMENTARY;
     sendChannelButton(button, x.mode, on);
@@ -1186,8 +1189,9 @@ void Engine::updateLeds() {
                 case ACT_SEQ: case ACT_MUTE: case ACT_TRACKS:
                     on = modeDepth && modeButtons[modeDepth - 1] == b; break;
                 case ACT_MIX: case ACT_MASTER:
-                    on = x.mode == MODE_SWITCH ? (channelSelection & 15) == x.number :
-                        x.mode == MODE_TOGGLE ? toggled[ctl] : btnDown[b];
+                    on = x.mode == MODE_MOMENTARY ? btnDown[b] :
+                        x.mode == MODE_TOGGLE && channelSelection < 16 ? toggled[ctl] :
+                        (channelSelection & 15) == x.number;
                     break;
                 case ACT_PROFILE: on = x.a == dev.active; break;
                 case ACT_BLUETOOTH: on = dev.ble; break;
