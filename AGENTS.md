@@ -11,7 +11,8 @@ JAMboPAD — два M-Vave SMC-PAD для JAMbo на iPad, прошивка ко
   - [Factory 005 0.9.8](https://djptrvch.github.io/SMC-Pad-Controller/sincoota-005-keys/), [Factory 005 0.9.7](https://djptrvch.github.io/SMC-Pad-Controller/sincoota-005-bt/), [Factory 005 0.9.6](https://djptrvch.github.io/SMC-Pad-Controller/sincoota-005/) — прежние публикации.
   - [Прежний конфигуратор USB DFU](https://djptrvch.github.io/SMC-Pad-Controller/) — маршрут для open-smc-pad.
 - **Проверки** — [сборки и тесты GitHub Actions](https://github.com/djPtrvch/SMC-Pad-Controller/actions/runs/50759254761) прошли для Factory 005, USB DFU, образов установки и веб-конфигуратора. Локально прошли тесты ядра и 92 веб-теста, один веб-тест пропущен без стокового файла `JP_STOCK`. Для JAMbo 0.4 прошли 730 Core-тестов, стенд режимов MIX и MASTER, разбор Swift 5 и [Debug-сборка iOS ARM64](https://github.com/djPtrvch/JAMbo/actions/runs/50759065336). [Публикация 0.9.13](https://github.com/djPtrvch/SMC-Pad-Controller/actions/runs/50759784847) прошла, публичный манифест и SHA-256 образа сверены.
-- **Открытые проверки и ограничения** — работа пары 0.9.13 и JAMbo 0.4 на физических блоках по Bluetooth и USB MIDI ожидает проверки. Приложение занимает 148 400 из 148 416 байт OTA-раздела Factory 005. Стоковый образ `SMC-PAD_005.fwsc` пользователь выбирает для обновления или восстановления. Он не входит в публикацию.
+- **Проверка на iPad** — пользователь подтвердил работу MIX и MASTER в Momentary и Toggle с JAMbo 0.4 и Factory 005 0.9.13. Отдельные результаты по Bluetooth MIDI и USB MIDI не указаны.
+- **Ограничения** — прошивка занимает 148 400 из 148 416 байт OTA-раздела Factory 005. Стоковый образ `SMC-PAD_005.fwsc` пользователь выбирает для обновления или восстановления. Он не входит в публикацию.
 
 ## Обязательный порядок работы Codex
 
