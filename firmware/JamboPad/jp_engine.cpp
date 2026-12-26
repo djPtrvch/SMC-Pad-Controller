@@ -1036,9 +1036,14 @@ void Engine::handleSysex(const uint8_t *m, int len, Port port) {
 #ifdef JAMBO_FACTORY_005
         case CMD_EQ_PADS:
             if (dev.side != SIDE_RIGHT || port == PORT_BLE_CFG) break;
-            if (n != 8 && n != 9 && (n != 1 || pl[0] != 127)) break;
-            eqPads = n == 1 ? 0 : n;
-            if (eqPads) memcpy(eqColors, pl, sizeof eqColors);
+            if (n == 8 || n == 9) {
+                eqPads = n;
+                memcpy(eqColors, pl, sizeof eqColors);
+            } else if (n == 1 && pl[0] == 127) {
+                eqPads = 0;
+            } else {
+                break;
+            }
             ledDirty = true;
             break;
         case CMD_BT_SHORTCUT:

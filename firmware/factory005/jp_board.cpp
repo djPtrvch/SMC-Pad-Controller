@@ -177,11 +177,11 @@ extern "C" void jp_buttons(uint16_t mask, uint32_t now) {
                 pendingButtons &= ~bit;
                 consumedButtons |= bit;
                 if (local) bluetoothPanel.consume();
-                if (b == 2) {
-                    // Right KNOB BANK is UNDO in JAMbo's default map.
-                    if (!right) shortcutEvent(4);
-                } else if (right) {
-                    shortcutEvent(2);
+                if (right) {
+                    // A forwarded left BT hold only assigns right PAD BANK.
+                    if (local || b == 1) shortcutEvent(b + 1);
+                } else if (b == 2) {
+                    shortcutEvent(4);
                 } else {
                     scaleHeld = true;
                     engine->scaleShortcut(true);

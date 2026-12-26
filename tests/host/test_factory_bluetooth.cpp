@@ -188,6 +188,7 @@ static void checkPhysicalLights(jp::Side side, uint8_t mode, uint8_t type) {
 static void checkBluetoothShortcuts() {
     constexpr uint16_t bluetooth = 1u << factory005::BluetoothButton;
     constexpr uint16_t padBank = 1u << 1;
+    constexpr uint16_t knobBank = 1u << 2;
     const auto setMode = [](uint8_t value) {
         const uint8_t bytes[] = {0xf0, 0x7d, 0x4a, 0x50, jp::CMD_BT_SHORTCUT, value, 0xf7};
         jp_input(jp::Engine::PORT_BLE_MIDI, bytes, sizeof bytes);
@@ -221,6 +222,12 @@ static void checkBluetoothShortcuts() {
     jp_buttons(bluetooth | undo, 23);
     jp_buttons(bluetooth, 24);
     assert(panelMidi.empty()); // Unassigned BT chord does not leak the button.
+    jp_buttons(bluetooth | knobBank, 25);
+    checkShortcut(3);
+    panelMidi.clear();
+    jp_buttons(bluetooth | knobBank, 26);
+    jp_buttons(bluetooth, 27);
+    assert(panelMidi.empty());
     jp_knob(1, -3);
     checkShortcut(61);
     jp_buttons(bluetooth | padBank, 40);
@@ -248,8 +255,8 @@ static void checkBluetoothShortcuts() {
     panelMidi.clear();
     jp_buttons(undo, 3321);
     jp_buttons(0, 3322);
-    jp_buttons(1u << 2, 3323);
-    jp_buttons(1u << 2, 3443);
+    jp_buttons(knobBank, 3323);
+    jp_buttons(knobBank, 3443);
     jp_buttons(0, 3444);
     assert(panelMidi.empty());
     setMode(1);
@@ -277,7 +284,7 @@ static void checkBluetoothShortcuts() {
     profile.ctl[jp::CTL_BUTTON0 + 4] = {jp::MSG_CC, 3, 44, jp::MODE_MOMENTARY, 0, 0, 0, jp::ALLOW_MODE_SWITCH};
     jp::serializeProfile(profile, panelProfile);
     jp_start(0);
-    constexpr uint16_t keys = 1u << 3, cc = 1u << 4, knobBank = 1u << 2;
+    constexpr uint16_t keys = 1u << 3, cc = 1u << 4;
     // Bank first, then Bluetooth. Releasing Bluetooth before either bank
     // must not dispatch a normal bank press or release.
     panelMidi.clear();
@@ -285,7 +292,7 @@ static void checkBluetoothShortcuts() {
     assert(panelMidi.empty());
     physicalBluetooth = true;
     jp_buttons(bluetooth | knobBank, 20);
-    assert(panelMidi.empty());  // The default Undo press must not open EQ either.
+    checkShortcut(3);
     jp_buttons(bluetooth | knobBank | padBank, 21);
     checkShortcut(2);
     physicalBluetooth = false;
@@ -294,7 +301,9 @@ static void checkBluetoothShortcuts() {
     jp_buttons(0, 23);
     assert(panelMidi.empty());
     jp_buttons(knobBank, 24);
+    assert(panelMidi.empty());
     jp_buttons(0, 25);
+    assert(previousMidi == (std::vector<uint8_t>{0x92, 2, 127}));
     assert(panelMidi == (std::vector<uint8_t>{0x82, 2, 0}));
     panelMidi.clear();
 
