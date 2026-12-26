@@ -26,6 +26,7 @@ Implementations: firmware/JamboPad/jp_engine.cpp, web/src/protocol.ts.
 | 11 | DIN_OUT | MIDI bytes, packed (see Packing) | none — firmware 0.7.0 and later; see MIDI OUT |
 | 14 | SOLO | enabled 0/1, solo bits 0–6, 7–13, 14–15 | none — Factory 0.9.6+. Same transport as PROJECT. While enabled, MUTE pads display the solo mask in dim yellow. The pad continues to send its MUTE messages and JAMbo applies SOLO. |
 | 15 | BT_SHORTCUT | 0 disable, 1 enable local right-side shortcut, 2 enable with left BT held, 3 consume the current left BT hold | none — Factory 0.9.7, MIDI transports only |
+| 16 | EQ_PADS | 127 restores the pad bank. Eight color bytes (0 dim, 1 white, 2 yellow) assign the right block's top eight pads to EQ, in row order from the top left. Factory 0.9.15 also accepts a ninth byte (0) to blank the bottom eight pads and ignore new presses on them. | none — Factory 0.9.14+, MIDI transports only |
 
 ## Events (device → host)
 
@@ -40,7 +41,7 @@ Implementations: firmware/JamboPad/jp_engine.cpp, web/src/protocol.ts.
 | 67 | SCALE | scale index 0–10, mask bits 0–6, mask bits 7–11 — picked on the device (a button with ACTION → SCALE held, then a pad) |
 | 65 | ROOT | key note 0–11 — picked on the device (a button with ACTION → KEY NOTE held, then a pad) |
 | 6B | MUTE_MODE | 0 inactive, 1 MUTE pads active. Sent when SOLO changes and when the pad enters or leaves MUTE during SOLO. |
-| 6C | BT_SHORTCUT | Factory 0.9.7. 0/1 left BT up/down, 2 right PAD BANK shortcut, 32–63 or 65–96 right encoder 16 delta (value − 64). |
+| 6C | BT_SHORTCUT | 0/1 left BT up/down, 2 right PAD BANK shortcut, 3 former right EQ shortcut (removed in Factory 0.9.15 because the same button is Undo), 4 left BT + KNOB BANK (ARP, Factory 0.9.14+), 8–15 EQ bands 1–8 (Factory 0.9.14+), 32–63 or 65–96 right encoder 16 delta (value − 64). |
 | 6D | KEY_NOTE | Factory 0.9.8. MIDI channel 0–15 and note 0–127. Sent immediately before the matching KEYS Note On or Note Off on USB/BLE-MIDI. A JAMbo host routes that note edge to the keyboard input ahead of programmable MIDI mappings. |
 
 ## Packing

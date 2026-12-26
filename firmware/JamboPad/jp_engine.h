@@ -102,7 +102,7 @@ private:
     bool soloMode = false;
     Port projectPort = PORTS;
 #ifdef JAMBO_FACTORY_005
-    bool eqPads = false;
+    uint8_t eqPads = 0; // 0: off; 8: upper pads; 9: upper pads, lower pads disabled
     uint8_t eqColors[8] = {};
 #endif
     uint16_t seqDown = 0;

@@ -173,13 +173,16 @@ extern "C" void jp_buttons(uint16_t mask, uint32_t now) {
         }
         if (pendingButtons & bit) {
             const uint32_t age = now - bankPressedAt[b];
-            const bool chord = local || (remote && b == 1);
-            if (down && age <= chordWindowMs && chord) {
+            if (down && age <= chordWindowMs && (local || remote)) {
                 pendingButtons &= ~bit;
                 consumedButtons |= bit;
                 if (local) bluetoothPanel.consume();
-                if (right || b == 2) shortcutEvent(right ? b + 1 : 4);
-                else {
+                if (b == 2) {
+                    // Right KNOB BANK is UNDO in JAMbo's default map.
+                    if (!right) shortcutEvent(4);
+                } else if (right) {
+                    shortcutEvent(2);
+                } else {
                     scaleHeld = true;
                     engine->scaleShortcut(true);
                 }

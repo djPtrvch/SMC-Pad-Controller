@@ -201,17 +201,25 @@ static void checkBluetoothShortcuts() {
     jp_init_identity();
     jp::Profile profile;
     jp::defaultProfile(profile, jp::SIDE_RIGHT);
+    constexpr uint16_t undo = 1u << 5;
+    profile.ctl[jp::CTL_BUTTON0 + 5] = {jp::MSG_CC, 3, 54, jp::MODE_MOMENTARY, 0, 0, 0, 0};
     jp::serializeProfile(profile, panelProfile);
 
     jp_start(0);
+    jp_buttons(undo, 1);
+    assert(panelMidi == (std::vector<uint8_t>{0xb3, 54, 127}));
+    jp_buttons(0, 2);
+    assert(panelMidi == (std::vector<uint8_t>{0xb3, 54, 0}));
     setMode(1);
     physicalBluetooth = true;
     jp_buttons(bluetooth, 20);
     jp_knob(1, 3);
     checkShortcut(67);
     panelMidi.clear();
-    jp_buttons(bluetooth | (1u << 5), 21);
-    jp_buttons(bluetooth, 22);
+    jp_buttons(bluetooth | undo, 21);
+    jp_buttons(undo, 22);
+    jp_buttons(bluetooth | undo, 23);
+    jp_buttons(bluetooth, 24);
     assert(panelMidi.empty()); // Unassigned BT chord does not leak the button.
     jp_knob(1, -3);
     checkShortcut(61);
@@ -237,12 +245,19 @@ static void checkBluetoothShortcuts() {
     jp_buttons(0, 3320);
     jp_knob(1, 2);
     checkShortcut(66);
+    panelMidi.clear();
+    jp_buttons(undo, 3321);
+    jp_buttons(0, 3322);
+    jp_buttons(1u << 2, 3323);
+    jp_buttons(1u << 2, 3443);
+    jp_buttons(0, 3444);
+    assert(panelMidi.empty());
     setMode(1);
     panelMidi.clear();
-    jp_buttons(padBank, 3340);
+    jp_buttons(padBank, 3450);
     assert(panelMidi.empty());
     setMode(2);
-    jp_buttons(padBank, 3380);
+    jp_buttons(padBank, 3460);
     checkShortcut(2);
     panelMidi.clear();
     jp_buttons(padBank, 3500);
@@ -270,7 +285,7 @@ static void checkBluetoothShortcuts() {
     assert(panelMidi.empty());
     physicalBluetooth = true;
     jp_buttons(bluetooth | knobBank, 20);
-    checkShortcut(3);
+    assert(panelMidi.empty());  // The default Undo press must not open EQ either.
     jp_buttons(bluetooth | knobBank | padBank, 21);
     checkShortcut(2);
     physicalBluetooth = false;
@@ -278,6 +293,10 @@ static void checkBluetoothShortcuts() {
     jp_buttons(knobBank | padBank, 22);
     jp_buttons(0, 23);
     assert(panelMidi.empty());
+    jp_buttons(knobBank, 24);
+    jp_buttons(0, 25);
+    assert(panelMidi == (std::vector<uint8_t>{0x82, 2, 0}));
+    panelMidi.clear();
 
     physicalBluetooth = true;
     allowProfileWrite = true;
@@ -462,6 +481,7 @@ static void checkEqualizerPads() {
     jp_init_identity();
     jp::Profile profile;
     jp::defaultProfile(profile, jp::SIDE_RIGHT);
+    for (int pad = 0; pad < 8; ++pad) profile.ctl[pad].a = 5;
     jp::serializeProfile(profile, panelProfile);
     jp_start(0);
     const uint8_t eq[] = {0xf0, 0x7d, 0x4a, 0x50, jp::CMD_EQ_PADS, 2, 1, 0, 0, 0, 0, 0, 0, 0xf7};
@@ -471,6 +491,7 @@ static void checkEqualizerPads() {
         return padLights[jp::padAt(jp::SIDE_RIGHT, band / 4, band % 4)];
     };
     assert(color(0) != color(1) && color(1) > color(2) && color(2) != 0);
+    assert(color(8) != 0);
     for (int k = 0; k < 8; ++k) {
         const int pad = jp::padAt(jp::SIDE_RIGHT, k / 4, k % 4);
         const unsigned now = 100 + 50 * k;
@@ -482,6 +503,21 @@ static void checkEqualizerPads() {
         jp_pad(pad, 0, now + 25);
         assert(panelMidi.empty());
     }
+    const uint8_t masterEq[] = {0xf0, 0x7d, 0x4a, 0x50, jp::CMD_EQ_PADS, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0xf7};
+    jp_input(jp::Engine::PORT_BLE_MIDI, masterEq, sizeof masterEq);
+    jp_tick(500);
+    assert(color(0) != 0);
+    for (int k = 8; k < 16; ++k) {
+        assert(color(k) == 0);
+        const int lower = jp::padAt(jp::SIDE_RIGHT, k / 4, k % 4);
+        jp_pad(lower, 900, 510);
+        jp_pad(lower, 900, 530);
+        jp_pad(lower, 0, 535);
+        assert(panelMidi.empty());
+    }
+    jp_input(jp::Engine::PORT_BLE_MIDI, eq, sizeof eq);
+    jp_tick(540);
+    assert(color(8) != 0);
     const uint8_t off[] = {0xf0, 0x7d, 0x4a, 0x50, jp::CMD_EQ_PADS, 127, 0xf7};
     jp_input(jp::Engine::PORT_BLE_MIDI, off, sizeof off);
     const int top = jp::padAt(jp::SIDE_RIGHT, 0, 0);
