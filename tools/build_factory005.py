@@ -261,9 +261,9 @@ static void enable_in_app_core(int en)""")
     # Preserve boot initialization while omitting the SDK's verbose startup diagnostics.
     setup = args.sdk / "cpu/br25/setup.c"
     banner = (
-        '    log_i("\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~");\n'
+        r'    log_i("\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~");' '\n'
         '    log_i("         setup_arch %s %s", __DATE__, __TIME__);\n'
-        '    log_i("~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");\n'
+        r'    log_i("~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");' '\n'
     )
     setup.write_text(replace(replace(setup.read_text(), banner, ""), "    clock_dump();\n", ""))
     header = board / "ble_smcpad.h"
