@@ -400,10 +400,10 @@ void Engine::padOn(int pad, uint8_t vel, uint32_t now) {
         return;
     }
 #ifdef JAMBO_FACTORY_005
-    const int band = gridSlot(pad);
-    if (eqPads && dev.side == SIDE_RIGHT && band < 8) {
+    // Physical pads 12–15 are the top row, 8–11 the row below.
+    if (eqPads && dev.side == SIDE_RIGHT && pad >= 8) {
         menuPad[pad] = true;
-        const uint8_t event = uint8_t(8 + band);
+        const uint8_t event = uint8_t(8 + (pad ^ 12));
         sendSysex(EV_BT_SHORTCUT, &event, 1);
         return;
     }
@@ -1033,18 +1033,10 @@ void Engine::handleSysex(const uint8_t *m, int len, Port port) {
 #ifdef JAMBO_FACTORY_005
         case CMD_EQ_PADS:
             if (dev.side != SIDE_RIGHT || port == PORT_BLE_CFG) break;
-            if (n == 1 && pl[0] == 127) {
-                eqPads = false;
-                ledDirty = true;
-            } else if (n == 8) {
-                bool valid = true;
-                for (int i = 0; i < 8; ++i) if (pl[i] > 2) valid = false;
-                if (valid) {
-                    for (int i = 0; i < 8; ++i) eqColors[i] = pl[i];
-                    eqPads = true;
-                    ledDirty = true;
-                }
-            }
+            if (n != 8 && (n != 1 || pl[0] != 127)) break;
+            eqPads = n == 8;
+            if (eqPads) memcpy(eqColors, pl, sizeof eqColors);
+            ledDirty = true;
             break;
         case CMD_BT_SHORTCUT:
             if (n == 1 && port != PORT_BLE_CFG) factory005::setShortcut(pl[0]);
@@ -1166,9 +1158,9 @@ uint32_t Engine::padColor(int pad) {
         return slot < 0 ? 0 : paletteRgb(slot == dev.active ? 1 : 11, slot == dev.active ? 127 : 24);
     }
 #ifdef JAMBO_FACTORY_005
-    const int band = gridSlot(pad);
-    if (eqPads && dev.side == SIDE_RIGHT && band < 8) {
-        return eqColors[band] == 2 ? 0xFFC000 : eqColors[band] == 1 ? 0xFFFFFF : 0x181818;
+    if (eqPads && dev.side == SIDE_RIGHT && pad >= 8) {
+        const uint8_t color = eqColors[pad ^ 12];
+        return color == 2 ? 0xFFC000 : color == 1 ? 0xFFFFFF : 0x181818;
     }
 #endif
     if (scalePick >= 0) {
