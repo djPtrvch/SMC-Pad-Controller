@@ -166,7 +166,7 @@ extern "C" void jp_buttons(uint16_t mask, uint32_t now) {
         const uint16_t bit = 1u << b;
         const bool down = mask & bit;
         const bool edge = changed & bit;
-        const bool special = bit == padBankBit || (right && bit == knobBankBit);
+        const bool special = bit == padBankBit || bit == knobBankBit;
         if (edge && down) {
             if (special) {
                 pendingButtons |= bit;
@@ -175,6 +175,10 @@ extern "C" void jp_buttons(uint16_t mask, uint32_t now) {
                 bluetoothPanel.consume();
                 consumedButtons |= bit;
                 engine->toggleButtonMode(b);
+                continue;
+            } else if (b != factory005::BluetoothButton && (local || (right && shortcutMode == 2))) {
+                if (local) bluetoothPanel.consume();
+                consumedButtons |= bit;
                 continue;
             }
         }
@@ -186,6 +190,7 @@ extern "C" void jp_buttons(uint16_t mask, uint32_t now) {
                 consumedButtons |= bit;
                 if (local) bluetoothPanel.consume();
                 if (right) shortcutEvent(bit == padBankBit ? 2 : 3);
+                else if (bit == knobBankBit) shortcutEvent(4);
                 else {
                     scaleHeld = true;
                     engine->scaleShortcut(true);

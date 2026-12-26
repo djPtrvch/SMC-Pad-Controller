@@ -399,6 +399,15 @@ void Engine::padOn(int pad, uint8_t vel, uint32_t now) {
         if (slot >= 0) selectProfile(slot);
         return;
     }
+#ifdef JAMBO_FACTORY_005
+    const int band = gridSlot(pad);
+    if (eqPads && dev.side == SIDE_RIGHT && band < 8) {
+        menuPad[pad] = true;
+        const uint8_t event = uint8_t(8 + band);
+        sendSysex(EV_BT_SHORTCUT, &event, 1);
+        return;
+    }
+#endif
     if (scalePick >= 0) {
         menuPad[pad] = true;                        // no MIDI for this press
         int k = rootSlot(pad);
@@ -757,6 +766,9 @@ void Engine::midiReset(Port port) {
     q.sysexLen = -1;
     if (projectPort != port) return;
     projectPort = PORTS;
+#ifdef JAMBO_FACTORY_005
+    eqPads = false;
+#endif
     projectContext = 127;
     channelSelection = 0;
     tracks = stepCount = muted = steps = trackFlashes = soloTracks = 0;
@@ -1019,6 +1031,21 @@ void Engine::handleSysex(const uint8_t *m, int len, Port port) {
             ledDirty = true;
             break;
 #ifdef JAMBO_FACTORY_005
+        case CMD_EQ_PADS:
+            if (dev.side != SIDE_RIGHT || port == PORT_BLE_CFG) break;
+            if (n == 1 && pl[0] == 127) {
+                eqPads = false;
+                ledDirty = true;
+            } else if (n == 8) {
+                bool valid = true;
+                for (int i = 0; i < 8; ++i) if (pl[i] > 2) valid = false;
+                if (valid) {
+                    for (int i = 0; i < 8; ++i) eqColors[i] = pl[i];
+                    eqPads = true;
+                    ledDirty = true;
+                }
+            }
+            break;
         case CMD_BT_SHORTCUT:
             if (n == 1 && port != PORT_BLE_CFG) factory005::setShortcut(pl[0]);
             break;
@@ -1138,6 +1165,12 @@ uint32_t Engine::padColor(int pad) {
         int slot = menuSlot(pad);
         return slot < 0 ? 0 : paletteRgb(slot == dev.active ? 1 : 11, slot == dev.active ? 127 : 24);
     }
+#ifdef JAMBO_FACTORY_005
+    const int band = gridSlot(pad);
+    if (eqPads && dev.side == SIDE_RIGHT && band < 8) {
+        return eqColors[band] == 2 ? 0xFFC000 : eqColors[band] == 1 ? 0xFFFFFF : 0x181818;
+    }
+#endif
     if (scalePick >= 0) {
         int k = rootSlot(pad);
         if (k < 0 || k >= SCALE_COUNT) return 0;

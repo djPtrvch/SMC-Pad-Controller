@@ -32,6 +32,7 @@ enum Command : uint8_t {
     CMD_SET_SCALE = 0x0C, CMD_SET_MIDI_OUT = 0x0D, CMD_SET_LAYER = 0x0E, CMD_SET_BLUETOOTH = 0x0F,
     CMD_DIN_OUT = 0x11,             // packed MIDI bytes straight to MIDI OUT, no reply (fw 0.7)
     CMD_PROJECT = 0x13, CMD_SOLO = 0x14, CMD_BT_SHORTCUT = 0x15, EV_BT_SHORTCUT = 0x6C, EV_KEY_NOTE = 0x6D, EV_BUTTON_MODE = 0x6E, EV_CHANNEL_BUTTON = 0x6F, EV_TRACE = 0x6A, EV_MUTE_MODE = 0x6B,
+    CMD_EQ_PADS = 0x16,
     EV_OCTAVE = 0x68, EV_LENGTH = 0x69,
     REPLY = 0x40,                   // a reply is the command | 0x40
     EV_PRESSURE = 0x60, EV_HIT = 0x61, EV_IDENTIFY = 0x62, EV_PROFILE = 0x63, EV_LAYER = 0x64, EV_ROOT = 0x65, EV_BLUETOOTH = 0x66, EV_SCALE = 0x67,
@@ -100,6 +101,10 @@ private:
     uint16_t soloTracks = 0;
     bool soloMode = false;
     Port projectPort = PORTS;
+#ifdef JAMBO_FACTORY_005
+    bool eqPads = false;
+    uint8_t eqColors[8] = {};
+#endif
     uint16_t seqDown = 0;
     int8_t lengthPad = -1;
     uint32_t lengthAt = 0;

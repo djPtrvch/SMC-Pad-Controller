@@ -209,6 +209,10 @@ static void checkBluetoothShortcuts() {
     jp_buttons(bluetooth, 20);
     jp_knob(1, 3);
     checkShortcut(67);
+    panelMidi.clear();
+    jp_buttons(bluetooth | (1u << 5), 21);
+    jp_buttons(bluetooth, 22);
+    assert(panelMidi.empty()); // Unassigned BT chord does not leak the button.
     jp_knob(1, -3);
     checkShortcut(61);
     jp_buttons(bluetooth | padBank, 40);
@@ -310,7 +314,10 @@ static void checkBluetoothShortcuts() {
     physicalBluetooth = true;
     jp_buttons(bluetooth, 20);
     checkShortcut(1);
-    jp_buttons(bluetooth | padBank, 22);
+    jp_buttons(bluetooth | knobBank, 21);
+    checkShortcut(4);
+    jp_buttons(bluetooth, 22);
+    jp_buttons(bluetooth | padBank, 23);
     const int minor = jp::padAt(jp::SIDE_LEFT, 3, 1);
     jp_pad(minor, 900, 23);
     jp_pad(minor, 900, 39);
@@ -448,6 +455,42 @@ static void checkMidiHello() {
     assert(panelMidi.size() == 19 && panelMidi[4] == (jp::CMD_HELLO | jp::REPLY));
 }
 
+static void checkEqualizerPads() {
+    jp::Device device;
+    jp::defaultDevice(device);
+    jp::serializeDevice(device, panelDevice);
+    jp_init_identity();
+    jp::Profile profile;
+    jp::defaultProfile(profile, jp::SIDE_RIGHT);
+    jp::serializeProfile(profile, panelProfile);
+    jp_start(0);
+    const uint8_t eq[] = {0xf0, 0x7d, 0x4a, 0x50, jp::CMD_EQ_PADS, 2, 1, 0, 0, 0, 0, 0, 0, 0xf7};
+    jp_input(jp::Engine::PORT_BLE_MIDI, eq, sizeof eq);
+    jp_tick(1);
+    const auto color = [](int band) {
+        return padLights[jp::padAt(jp::SIDE_RIGHT, band / 4, band % 4)];
+    };
+    assert(color(0) != color(1) && color(1) > color(2) && color(2) != 0);
+    for (int k = 0; k < 8; ++k) {
+        const int pad = jp::padAt(jp::SIDE_RIGHT, k / 4, k % 4);
+        const unsigned now = 100 + 50 * k;
+        jp_pad(pad, 900, now);
+        jp_pad(pad, 900, now + 20);
+        assert(panelMidi == (std::vector<uint8_t>{0xf0, 0x7d, 0x4a, 0x50, jp::EV_BT_SHORTCUT,
+                                                 uint8_t(8 + k), 0xf7}));
+        panelMidi.clear();
+        jp_pad(pad, 0, now + 25);
+        assert(panelMidi.empty());
+    }
+    const uint8_t off[] = {0xf0, 0x7d, 0x4a, 0x50, jp::CMD_EQ_PADS, 127, 0xf7};
+    jp_input(jp::Engine::PORT_BLE_MIDI, off, sizeof off);
+    const int top = jp::padAt(jp::SIDE_RIGHT, 0, 0);
+    jp_pad(top, 900, 550);
+    jp_pad(top, 900, 570);
+    assert(panelMidi.size() == 3 && panelMidi[0] != 0xf0);
+    jp_pad(top, 0, 590);
+}
+
 int main() {
     // The diagnostic command bypasses the active profile and host feedback.
     jp_start(0);
@@ -517,6 +560,7 @@ int main() {
 
     checkChannelActions();
     checkMidiHello();
+    checkEqualizerPads();
     checkBluetoothShortcuts();
 
     factory005::BluetoothPanel panel(100);
