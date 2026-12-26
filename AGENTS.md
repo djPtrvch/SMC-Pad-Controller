@@ -4,14 +4,15 @@ JAMboPAD — два M-Vave SMC-PAD для JAMbo на iPad, прошивка ко
 
 ## Текущее состояние проекта
 
-- **Рабочая ветка исходников** — [`codex/button-mode-switching`](https://github.com/djPtrvch/SMC-Pad-Controller/tree/codex/button-mode-switching). Последний проверенный коммит прошивки и конфигуратора — [`9d324bfc18a0bdf3ddb2506520d36b2d5bb6b107`](https://github.com/djPtrvch/SMC-Pad-Controller/commit/9d324bfc18a0bdf3ddb2506520d36b2d5bb6b107). Ветка `sincoota-005` публикует Factory 005. Ветка `main` обслуживает основной маршрут прежнего USB DFU.
-- **Текущая прошивка** — Factory 005 **0.9.12**. Пользователь подтвердил работу с JAMbo `2d0552cfd8a82a4492a9e2a33e6dd379bd99e72e` из проверочного архива для Swift Playgrounds по Bluetooth MIDI. Образ USB DFU из рабочей ветки имеет отдельную версию **0.7.1**.
-- **Опубликованные конфигураторы** — прямые ссылки без авторизации:
-  - [Factory 005 0.9.12](https://djptrvch.github.io/SMC-Pad-Controller/sincoota-005-buttons/) — актуальный адрес для обновления, установки и настройки.
+- **Рабочая ветка исходников** — [`codex/jambo-eq-bt`](https://github.com/djPtrvch/SMC-Pad-Controller/tree/codex/jambo-eq-bt), проверенная ревизия прошивки и конфигуратора [`cb707223a4526e3a9397bf2c1fe44dfafaafc70b`](https://github.com/djPtrvch/SMC-Pad-Controller/commit/cb707223a4526e3a9397bf2c1fe44dfafaafc70b). Ветка `sincoota-005` публикует Factory 005. Ветка `main` обслуживает основной маршрут USB DFU.
+- **Опубликованная прошивка** — Factory 005 **0.9.14**. На правом JAMboPAD восемь верхних пэдов выбирают полосы, пока открыт EQ в парной сборке JAMbo. BT подавляет неназначенные сочетания, BT + KNOB BANK слева переключает ARP. Версия прежнего образа USB DFU — **0.7.1**.
+- **Опубликованные конфигураторы** — прямые ссылки без входа:
+  - [Factory 005 0.9.14](https://djptrvch.github.io/SMC-Pad-Controller/sincoota-005-buttons/) — актуальный адрес для обновления, установки и настройки.
   - [Factory 005 0.9.8](https://djptrvch.github.io/SMC-Pad-Controller/sincoota-005-keys/), [Factory 005 0.9.7](https://djptrvch.github.io/SMC-Pad-Controller/sincoota-005-bt/), [Factory 005 0.9.6](https://djptrvch.github.io/SMC-Pad-Controller/sincoota-005/) — прежние публикации.
   - [Прежний конфигуратор USB DFU](https://djptrvch.github.io/SMC-Pad-Controller/) — маршрут для open-smc-pad.
-- **Проверки** — в [GitHub Actions](https://github.com/djPtrvch/SMC-Pad-Controller/actions/runs/50624338055) прошли тесты ядра и Factory 005, сборки Factory 005 и USB DFU, образы установки, тесты и сборка веб-конфигуратора. Локально прошли 92 веб-теста, один тест со стоковым файлом пропущен без `JP_STOCK`. Для парного JAMbo прошли 719 Core-тестов, разбор Swift 5 и стенд проверки копирования шага. [Публикация 0.9.12](https://github.com/djPtrvch/SMC-Pad-Controller/actions/runs/50624519312) прошла, версия манифеста и байты образа сверены по публичному адресу.
-- **Открытые проверки и ограничения** — повторить аппаратную проверку парной версии через USB MIDI. В Factory 005 приложение занимает 148 384 из 148 416 байт OTA-раздела. Стоковый образ `SMC-PAD_005.fwsc` пользователь выбирает сам, он нужен для сборки образа обновления и восстановления и не входит в публикацию. Для совместной подсветки TRACK, MIX и MASTER требуется парная сборка JAMbo.
+- **Проверки** — тесты ядра, Factory 005, веб-конфигуратора и сборка прошли. Образ 0.9.14 занимает 148 392 из 148 416 байт OTA-раздела. После публикации сверены публичные HTML, версия манифеста и SHA-256 образа. Прежние маршруты ответили HTTP 200. [Сборка](https://github.com/djPtrvch/SMC-Pad-Controller/actions/runs/51949792948) · [Публикация](https://github.com/djPtrvch/SMC-Pad-Controller/actions/runs/51983148828)
+- **Аппаратная проверка** — установка 0.9.14 на физический контроллер и её работа с парным JAMbo пока открыты. Пользователь ранее подтвердил MIX и MASTER в Momentary и Toggle на iPad с Factory 005 0.9.13 и JAMbo 0.4. Отдельных результатов по Bluetooth MIDI и USB MIDI в том подтверждении нет.
+- **Заводской образ** — для подготовки OTA или восстановления пользователь выбирает оригинальный `SMC-PAD_005.fwsc`. Конфигуратор загружает свой `app.bin` со страницы.
 
 ## Обязательный порядок работы Codex
 
