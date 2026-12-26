@@ -101,6 +101,7 @@ const RU: Record<string, string> = {
   'CONNECT CONTROLLER': 'ПОДКЛЮЧИТЬ КОНТРОЛЛЕР',
   'Install JAMboPAD': 'Установить JAMboPAD',
   'Update JAMboPAD': 'Обновить JAMboPAD',
+  'Firmware version on this page': 'Версия прошивки на этой странице',
   'Restore Stock': 'Восстановить заводскую прошивку',
   'Unsupported firmware for factory OTA': 'Эта версия прошивки не поддерживает обновление через заводской загрузчик 005',
   'This build has no JAMboPAD factory OTA image': 'В этой сборке конфигуратора отсутствует образ JAMboPAD для загрузчика 005',

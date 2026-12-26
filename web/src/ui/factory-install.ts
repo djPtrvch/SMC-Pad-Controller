@@ -22,6 +22,8 @@ let recoveryDevice: BluetoothDevice | undefined
 let selectedInSettings = false
 let target: { version: string; image: Uint8Array } | undefined
 let published: { version: string; sha256: string; md5: string } | undefined
+let publishedError = ''
+const publishedVersion: string | undefined = import.meta.env.VITE_FACTORY005_RELEASE
 let busy = false
 let status = ''
 let percent: number | undefined
@@ -181,7 +183,7 @@ export async function rememberSettingsController(unit: Unit) {
   status = ''
   percent = undefined
   await restoreCachedFile()
-  void readPublishedManifest().then(changed).catch(error => log(String(error)))
+  void refreshPublishedManifest()
 }
 
 export async function detectFactoryController(selected: BluetoothDevice, useUsb = false, recoveryOnly = false) {
@@ -229,7 +231,7 @@ export async function detectFactoryController(selected: BluetoothDevice, useUsb 
   usbVersionReply = useUsb
   device = selected
   await restoreCachedFile()
-  void readPublishedManifest().then(changed).catch(error => log(String(error)))
+  void refreshPublishedManifest()
   status = ''
 }
 
@@ -270,14 +272,32 @@ async function load(file: File) {
   await persistStock(bytes)
 }
 
+function publishedFile(file: string) {
+  const suffix = publishedVersion ? `?v=${encodeURIComponent(publishedVersion)}` : ''
+  return `factory005/${file}${suffix}`
+}
+
+async function refreshPublishedManifest() {
+  publishedError = ''
+  try {
+    await readPublishedManifest()
+  } catch (error) {
+    publishedError = error instanceof Error ? error.message : String(error)
+    log(publishedError)
+  } finally {
+    changed()
+  }
+}
+
 async function readPublishedManifest() {
   if (published) return published
-  const manifest = await fetch('factory005/manifest.json', { cache: 'no-cache' })
+  const manifest = await fetch(publishedFile('manifest.json'), { cache: 'no-store' })
   if (!manifest.ok || !manifest.headers.get('content-type')?.includes('json')) {
     throw new Error(t('This build has no JAMboPAD factory OTA image'))
   }
   const { version, sha256, md5 } = await manifest.json()
   if (typeof version !== 'string' || !/^0\.(?:8|9)\.\d+$/.test(version) ||
+      (publishedVersion && version !== publishedVersion) ||
       typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256) ||
       typeof md5 !== 'string' || !/^[0-9a-f]{32}$/.test(md5))
     throw new Error(t('Invalid JAMboPAD build manifest'))
@@ -291,7 +311,7 @@ async function prepareTarget() {
   status = t('Preparing and verifying the JAMboPAD image')
   changed()
   const { version, sha256, md5 } = await readPublishedManifest()
-  const response = await fetch('factory005/app.bin', { cache: 'no-cache' })
+  const response = await fetch(publishedFile('app.bin'), { cache: 'no-store' })
   if (!response.ok) throw new Error(t('This build has no JAMboPAD factory OTA image'))
   const data = await response.arrayBuffer()
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', data))
@@ -425,6 +445,8 @@ export function factoryInstallSection() {
     !selected && !loader && !busy && !status ? h('p', { class: 'hint' }, 'Connect the controller over Bluetooth to manage its firmware.') : null,
     loader ? h('p', {}, 'Factory recovery mode') : selected ? h('p', {},
       `${selected.name ?? 'JAMboPAD'} · ${current ? t(current.side ? 'LEFT UNIT' : 'RIGHT UNIT') + ' · ' : ''}${version}`) : null,
+    selected && published ? h('p', { class: 'hint' }, `${t('Firmware version on this page')} · ${published.version}`) :
+      selected && publishedError ? h('p', { class: 'hint', role: 'status' }, publishedError) : null,
     units.length > (current ? 1 : 0) ? h('label', { class: 'field' }, 'Controller for firmware operations',
       h('select', { disabled, onchange: e => {
         const unit = units[Number((e.target as HTMLSelectElement).value)]
