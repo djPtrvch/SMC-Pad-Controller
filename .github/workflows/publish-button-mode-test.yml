@@ -16,17 +16,17 @@ jobs:
   package:
     runs-on: ubuntu-latest
     steps:
-      - name: Download the Factory 005 build for a27f41b
+      - name: Download the Factory 005 build for c7a61e3
         uses: actions/download-artifact@v4
         with:
           name: factory005
-          run-id: 51987824514
+          run-id: 51991396952
           github-token: ${{ github.token }}
           path: candidate
 
       - uses: actions/checkout@v4
         with:
-          ref: a27f41bf7abb0086bdfc4f7789f26f798fd536b0
+          ref: c7a61e3e3910435943e51be18828b773ec43c34a
           path: source
       - uses: actions/setup-node@v4
         with:
@@ -70,8 +70,8 @@ jobs:
           sha=$(sha256sum candidate/app.bin | cut -d' ' -f1)
           md5=$(md5sum candidate/app.bin | cut -d' ' -f1)
           jq -e --arg sha "$sha" --arg md5 "$md5" \
-            '.version == "0.9.15" and .sha256 == $sha and .md5 == $md5' candidate/manifest.json
-          test "$sha" = 13ae465a4d9d74e0b00872f420ffa820f5e4634473a847424a6f0ec09ac79c75
+            '.version == "0.9.16" and .sha256 == $sha and .md5 == $md5' candidate/manifest.json
+          test "$sha" = 0e63c46f3bc89066c59d0b928eeaeaf44665c92dca4db71cd8ae7bb9f2f63c12
           test "$(wc -c < candidate/app.bin)" -le "$((0x243c0))"
 
           cp -a published/sincoota-005-keys/{firmware,install} source/web/public/
