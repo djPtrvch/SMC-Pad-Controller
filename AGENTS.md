@@ -4,15 +4,15 @@ JAMboPAD — два M-Vave SMC-PAD для JAMbo на iPad, прошивка ко
 
 ## Текущее состояние проекта
 
-- **Рабочая ветка исходников** — [`codex/button-mode-switching`](https://github.com/djPtrvch/SMC-Pad-Controller/tree/codex/button-mode-switching). Последний проверенный коммит прошивки и конфигуратора — [`046aeca59d9051692794532d2ea793dbff977d12`](https://github.com/djPtrvch/SMC-Pad-Controller/commit/046aeca59d9051692794532d2ea793dbff977d12). Ветка `sincoota-005` публикует Factory 005. Ветка `main` обслуживает основной маршрут прежнего USB DFU.
-- **Текущая прошивка** — Factory 005 **0.9.13**. Подсветка MIX и MASTER в Toggle следует активной странице [JAMbo 0.4](https://github.com/djPtrvch/JAMbo/commit/6ff83ab88d92a782e81c14a4966e194726b14398). В Momentary эта версия JAMbo сохраняет подсветку дорожки при временном открытии MIX или MASTER. Предыдущая пара Factory 005 0.9.12 и JAMbo `2d0552cfd` подтверждена по Bluetooth MIDI. Версия прежнего образа USB DFU — **0.7.1**.
-- **Опубликованные конфигураторы** — прямые ссылки без авторизации:
-  - [Factory 005 0.9.13](https://djptrvch.github.io/SMC-Pad-Controller/sincoota-005-buttons/) — актуальный адрес для обновления, установки и настройки.
+- **Рабочая ветка исходников** — [`codex/jambo-eq-bt`](https://github.com/djPtrvch/SMC-Pad-Controller/tree/codex/jambo-eq-bt), проверенная ревизия прошивки и конфигуратора [`cb707223a4526e3a9397bf2c1fe44dfafaafc70b`](https://github.com/djPtrvch/SMC-Pad-Controller/commit/cb707223a4526e3a9397bf2c1fe44dfafaafc70b). Ветка `sincoota-005` публикует Factory 005. Ветка `main` обслуживает основной маршрут USB DFU.
+- **Опубликованная прошивка** — Factory 005 **0.9.14**. На правом JAMboPAD восемь верхних пэдов выбирают полосы, пока открыт EQ в парной сборке JAMbo. BT подавляет неназначенные сочетания, BT + KNOB BANK слева переключает ARP. Версия прежнего образа USB DFU — **0.7.1**.
+- **Опубликованные конфигураторы** — прямые ссылки без входа:
+  - [Factory 005 0.9.14](https://djptrvch.github.io/SMC-Pad-Controller/sincoota-005-buttons/) — актуальный адрес для обновления, установки и настройки.
   - [Factory 005 0.9.8](https://djptrvch.github.io/SMC-Pad-Controller/sincoota-005-keys/), [Factory 005 0.9.7](https://djptrvch.github.io/SMC-Pad-Controller/sincoota-005-bt/), [Factory 005 0.9.6](https://djptrvch.github.io/SMC-Pad-Controller/sincoota-005/) — прежние публикации.
   - [Прежний конфигуратор USB DFU](https://djptrvch.github.io/SMC-Pad-Controller/) — маршрут для open-smc-pad.
-- **Проверки** — [сборки и тесты GitHub Actions](https://github.com/djPtrvch/SMC-Pad-Controller/actions/runs/50759254761) прошли для Factory 005, USB DFU, образов установки и веб-конфигуратора. Локально прошли тесты ядра и 92 веб-теста, один веб-тест пропущен без стокового файла `JP_STOCK`. Для JAMbo 0.4 прошли 730 Core-тестов, стенд режимов MIX и MASTER, разбор Swift 5 и [Debug-сборка iOS ARM64](https://github.com/djPtrvch/JAMbo/actions/runs/50759065336). [Публикация 0.9.13](https://github.com/djPtrvch/SMC-Pad-Controller/actions/runs/50759784847) прошла, публичный манифест и SHA-256 образа сверены.
-- **Проверка на iPad** — пользователь подтвердил работу MIX и MASTER в Momentary и Toggle с JAMbo 0.4 и Factory 005 0.9.13. Отдельные результаты по Bluetooth MIDI и USB MIDI не указаны.
-- **Ограничения** — прошивка занимает 148 400 из 148 416 байт OTA-раздела Factory 005. Стоковый образ `SMC-PAD_005.fwsc` пользователь выбирает для обновления или восстановления. Он не входит в публикацию.
+- **Проверки** — тесты ядра, Factory 005, веб-конфигуратора и сборка прошли. Образ 0.9.14 занимает 148 392 из 148 416 байт OTA-раздела. После публикации сверены публичные HTML, версия манифеста и SHA-256 образа. Прежние маршруты ответили HTTP 200. [Сборка](https://github.com/djPtrvch/SMC-Pad-Controller/actions/runs/51949792948) · [Публикация](https://github.com/djPtrvch/SMC-Pad-Controller/actions/runs/51983148828)
+- **Аппаратная проверка** — установка 0.9.14 на физический контроллер и её работа с парным JAMbo пока открыты. Пользователь ранее подтвердил MIX и MASTER в Momentary и Toggle на iPad с Factory 005 0.9.13 и JAMbo 0.4. Отдельных результатов по Bluetooth MIDI и USB MIDI в том подтверждении нет.
+- **Заводской образ** — для подготовки OTA или восстановления пользователь выбирает оригинальный `SMC-PAD_005.fwsc`. Конфигуратор загружает свой `app.bin` со страницы.
 
 ## Обязательный порядок работы Codex
 
