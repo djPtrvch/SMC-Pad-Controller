@@ -1,4 +1,4 @@
-name: Publish JAMboPAD 0.9.14 test page
+name: Publish JAMboPAD Factory 005 configurator
 
 on:
   push:
@@ -16,17 +16,17 @@ jobs:
   package:
     runs-on: ubuntu-latest
     steps:
-      - name: Download the Factory 005 build for cb70722
+      - name: Download the Factory 005 build for a27f41b
         uses: actions/download-artifact@v4
         with:
           name: factory005
-          run-id: 51949792948
+          run-id: 51987824514
           github-token: ${{ github.token }}
           path: candidate
 
       - uses: actions/checkout@v4
         with:
-          ref: 5a36035d33e26643625d2b40c0a89e8928350f0c
+          ref: a27f41bf7abb0086bdfc4f7789f26f798fd536b0
           path: source
       - uses: actions/setup-node@v4
         with:
@@ -70,8 +70,8 @@ jobs:
           sha=$(sha256sum candidate/app.bin | cut -d' ' -f1)
           md5=$(md5sum candidate/app.bin | cut -d' ' -f1)
           jq -e --arg sha "$sha" --arg md5 "$md5" \
-            '.version == "0.9.14" and .sha256 == $sha and .md5 == $md5' candidate/manifest.json
-          test "$sha" = 6b74783e4ee7bad9a8fa01069e6b165fc32dca36aa1c0c5d65e1372f32ec800d
+            '.version == "0.9.15" and .sha256 == $sha and .md5 == $md5' candidate/manifest.json
+          test "$sha" = 13ae465a4d9d74e0b00872f420ffa820f5e4634473a847424a6f0ec09ac79c75
           test "$(wc -c < candidate/app.bin)" -le "$((0x243c0))"
 
           cp -a published/sincoota-005-keys/{firmware,install} source/web/public/
