@@ -260,6 +260,10 @@ static void enable_in_app_core(int en)""")
     app.write_text(text)
     header = board / "ble_smcpad.h"
     header.write_text(replace(header.read_text(), '"SMC-PAD"', '"JAMboPAD"'))
+    # Leave the JAMbo MIDI diagnostics enabled, omit vendor library console traces.
+    app_config = args.sdk / "apps/spp_and_le/include/app_config.h"
+    app_config.write_text(replace(app_config.read_text(), "#define LIB_DEBUG    1", "#define LIB_DEBUG    0"))
+
     # Fit the 005 partition by omitting RCSP debug console output.
     rcsp = args.sdk / "apps/common/third_party_profile/jieli/JL_rcsp"
     for path in (rcsp / "rcsp_bluetooth.c", rcsp / "rcsp_updata/rcsp_user_update.c"):
@@ -282,7 +286,7 @@ static void enable_in_app_core(int en)""")
     # Leave room for the stock resources in the smaller 005 OTA partition.
     text = replace(text, "--plugin-opt=-pi32v2-merge-max-offset=4096", "--plugin-opt=-pi32v2-merge-max-offset=8")
     text = replace(text, "--plugin-opt=-global-merge-on-const", "")
-    text = replace(text, "--plugin-opt=-inline-max-allocated-size=32", "--plugin-opt=-inline-max-allocated-size=4")
+    text = replace(text, "--plugin-opt=-inline-max-allocated-size=32", "--plugin-opt=-inline-max-allocated-size=10")
     # Merge short identical instruction tails in the release build.
     text = replace(text, "--gc-sections", "--gc-sections --plugin-opt=-tail-merge-size=1 --plugin-opt=-tail-merge-threshold=100")
     mk.write_text(replace(text, "CXXFLAGS :=", "CXXFLAGS := -DJAMBO_FACTORY_005 -std=c++11 -fno-rtti -fno-exceptions"))
