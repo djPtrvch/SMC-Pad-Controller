@@ -257,13 +257,11 @@ static void enable_in_app_core(int en)""")
                    "#if TCFG_ADKEY_ENABLE || TCFG_IOKEY_ENABLE || TCFG_IRKEY_ENABLE\n"
                    "        spple_key_event_handler(event);\n"
                    "#endif")
-    app.write_text(text)
+    # The SDK demo prints boot and Bluetooth status to its console.
+    # MIDI diagnostics and SDK error handling remain available.
+    app.write_text(replace(text, '#include "debug.h"', '#include "debug.h"\n#undef log_info\n#define log_info(...)'))
     header = board / "ble_smcpad.h"
     header.write_text(replace(header.read_text(), '"SMC-PAD"', '"JAMboPAD"'))
-    # Leave the JAMbo MIDI diagnostics enabled, omit vendor library console traces.
-    app_config = args.sdk / "apps/spp_and_le/include/app_config.h"
-    app_config.write_text(replace(app_config.read_text(), "#define LIB_DEBUG    1", "#define LIB_DEBUG    0"))
-
     # Fit the 005 partition by omitting RCSP debug console output.
     rcsp = args.sdk / "apps/common/third_party_profile/jieli/JL_rcsp"
     for path in (rcsp / "rcsp_bluetooth.c", rcsp / "rcsp_updata/rcsp_user_update.c"):
