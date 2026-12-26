@@ -56,9 +56,9 @@ public:
         if (connected) choosing = false;
         const uint32_t half = choosing ? 150 : halfBlinkMs;
         const uint32_t cycle = 2 * half;
-        const uint32_t elapsed = now - blinkStarted;
-        blinkStarted += (elapsed / cycle) * cycle;
-        return enabled && (connected || elapsed % cycle < half);
+        const uint32_t phase = (now - blinkStarted) % cycle;
+        blinkStarted = now - phase;
+        return enabled && (connected || phase < half);
     }
 };
 }

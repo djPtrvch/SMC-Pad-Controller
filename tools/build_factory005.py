@@ -258,14 +258,6 @@ static void enable_in_app_core(int en)""")
                    "        spple_key_event_handler(event);\n"
                    "#endif")
     app.write_text(text)
-    # Preserve boot initialization while omitting the SDK's verbose startup diagnostics.
-    setup = args.sdk / "cpu/br25/setup.c"
-    banner = (
-        r'    log_i("\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~");' '\n'
-        '    log_i("         setup_arch %s %s", __DATE__, __TIME__);\n'
-        r'    log_i("~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");' '\n'
-    )
-    setup.write_text(replace(replace(setup.read_text(), banner, ""), "    clock_dump();\n", ""))
     header = board / "ble_smcpad.h"
     header.write_text(replace(header.read_text(), '"SMC-PAD"', '"JAMboPAD"'))
     # Fit the 005 partition by omitting RCSP debug console output.
@@ -290,7 +282,9 @@ static void enable_in_app_core(int en)""")
     # Leave room for the stock resources in the smaller 005 OTA partition.
     text = replace(text, "--plugin-opt=-pi32v2-merge-max-offset=4096", "--plugin-opt=-pi32v2-merge-max-offset=8")
     text = replace(text, "--plugin-opt=-global-merge-on-const", "")
-    text = replace(text, "--plugin-opt=-inline-threshold=5", "--plugin-opt=-inline-threshold=0")
+    # Avoid large switch tables in size-optimized code on the stock OTA partition.
+    text = replace(text, "--plugin-opt=-inline-threshold=5",
+                   "--plugin-opt=-inline-threshold=5 --plugin-opt=-optsize-jump-table-density=84")
     text = replace(text, "--plugin-opt=-inline-max-allocated-size=32", "--plugin-opt=-inline-max-allocated-size=10")
     # Merge short identical instruction tails in the release build.
     text = replace(text, "--gc-sections", "--gc-sections --plugin-opt=-tail-merge-size=1 --plugin-opt=-tail-merge-threshold=100")
